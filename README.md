@@ -278,6 +278,9 @@ const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |e
 - `zcli.print_requested_help(writer, Cmd, diag)` — Print root or nested subcommand help for `HelpRequested`.
 - `zcli.print_usage(writer, Cmd)` — Render standard usage line.
 - `zcli.print_diagnostic(writer, diagnostic)` — Render formatted parse error diagnostic.
+- `zcli.detect_color` / `zcli.detect_color_from_environ` — Honor `NO_COLOR` (libc `getenv`, or pass `std.process.Environ`).
+
+On parse failure do **not** call `zcli.free` — the parser frees any temporary owned slices before returning the error. Nested subcommands are depth-1 only (`compileError` otherwise).
 
 ---
 

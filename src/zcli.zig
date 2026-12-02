@@ -9,6 +9,9 @@ pub const command = @import("command.zig");
 pub const parser = @import("parser.zig");
 pub const help = @import("help.zig");
 
+pub const detect_color = style.detect_color;
+pub const detect_color_from_environ = style.detect_color_from_environ;
+
 test {
     // Pull submodule tests into `zig test` / `zig build test`.
     std.testing.refAllDecls(@This());

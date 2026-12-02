@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Free parent/leaf owned slice flags when parse fails after flush (nested `--help`, missing positionals).
+
+### Added
+
+- `command.subcommand_expected` / richer `UnknownCommand` `expected` (`run|version`).
+- `style.detect_color_from_environ` for `NO_COLOR` without relying on libc `getenv`.
+
+### Changed
+
+- Ignore `examples/demo/*.txt` smoke artifacts in `.gitignore`.
+
 ## [0.3.4] - 2026-12-03
 
 ### Added

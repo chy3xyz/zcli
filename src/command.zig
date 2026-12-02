@@ -168,6 +168,21 @@ pub fn meta(comptime Cmd: type) CommandMeta {
     };
 }
 
+/// Pipe-joined subcommand field names for diagnostics (`run|version`).
+pub fn subcommand_expected(comptime Cmd: type) []const u8 {
+    const info = @typeInfo(Cmd).@"struct";
+    comptime var out: []const u8 = "";
+    comptime var first = true;
+    inline for (info.field_names, info.field_types) |name, field_type| {
+        if (comptime is_struct(field_type)) {
+            if (!first) out = out ++ "|";
+            out = out ++ name;
+            first = false;
+        }
+    }
+    return if (out.len == 0) "<command>" else out;
+}
+
 /// Enum of nested-struct field names only (flags/positionals excluded).
 pub fn SubcommandEnum(comptime Cmd: type) type {
     const info = @typeInfo(Cmd).@"struct";

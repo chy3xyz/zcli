@@ -193,6 +193,8 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
     }
 
     try flush_slice_flags(Cmd, out, allocator, &slice_lists);
+    // Owned slices now live on `out`; free them if later validation fails.
+    errdefer free_slice_fields(Cmd, out, allocator);
     try require_missing_flags(Cmd, &seen, diag);
 
     var pos_idx: usize = 0;
@@ -427,13 +429,14 @@ pub fn parse_with_diag(
             }
         }
 
+        const expected_cmds = comptime command.subcommand_expected(Cmd);
         while (args.items.len > 0) {
             const first = args.items[0];
             if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
                 return ctx.fail(error.HelpRequested, null, null, first);
             }
             if (std.mem.eql(u8, first, "--")) {
-                return ctx.fail(error.UnknownCommand, null, "<command>", first);
+                return ctx.fail(error.UnknownCommand, null, expected_cmds, first);
             }
 
             var matched_sub = false;
@@ -443,6 +446,9 @@ pub fn parse_with_diag(
                         matched_sub = true;
                         _ = args.orderedRemove(0);
                         try flush_slice_flags(Cmd, &parent_val, allocator, &slice_lists);
+                        // Parent owned slices must be freed if subcommand parse fails
+                        // (including nested --help).
+                        errdefer free_slice_fields(Cmd, &parent_val, allocator);
                         try require_missing_flags(Cmd, &seen, ctx);
                         @field(parent_val, name) = parse_with_diag(field_type, args.items, allocator, diag) catch |err| {
                             // Bubble HelpRequested with the CLI token so callers can
@@ -465,10 +471,10 @@ pub fn parse_with_diag(
             if (!matched_sub and std.mem.startsWith(u8, first, "-")) {
                 try parse_parent_flags(Cmd, &args, &parent_val, allocator, &seen, &slice_lists, ctx);
             } else {
-                return ctx.fail(error.UnknownCommand, null, null, first);
+                return ctx.fail(error.UnknownCommand, null, expected_cmds, first);
             }
         }
-        return ctx.fail(error.UnknownCommand, null, "<command>", null);
+        return ctx.fail(error.UnknownCommand, null, expected_cmds, null);
     }
 
     var result: Cmd = undefined;
@@ -803,11 +809,42 @@ test "parent slice flags are collected and freed" {
 
 test "unknown command fills diagnostic" {
     const RunCmd = struct { script: []const u8 = "" };
-    const Root = struct { run: RunCmd };
+    const VerCmd = struct {};
+    const Root = struct { run: RunCmd, version: VerCmd };
     var diag: Diagnostic = undefined;
     const err = parse_with_diag(Root, &.{"nope"}, std.testing.allocator, &diag);
     try std.testing.expectError(error.UnknownCommand, err);
     try std.testing.expectEqualStrings("nope", diag.got.?);
+    try std.testing.expectEqualStrings("run|version", diag.expected.?);
+}
+
+test "parent slice flags freed on nested help error" {
+    const RunCmd = struct { script: []const u8 = "" };
+    const Root = struct {
+        include: []const []const u8 = &.{},
+        run: RunCmd,
+        pub const zcli_options = .{
+            .include = .{ .kind = .flag },
+        };
+    };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Root, &.{ "--include", "a", "--include", "b", "run", "--help" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.HelpRequested, err);
+    try std.testing.expectEqualStrings("run", diag.flag.?);
+}
+
+test "leaf slice flags freed on missing positional" {
+    const Cmd = struct {
+        include: []const []const u8 = &.{},
+        script: []const u8,
+        pub const zcli_options = .{
+            .include = .{ .kind = .flag },
+        };
+    };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{ "--include", "a" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.MissingPositionalArg, err);
+    try std.testing.expectEqualStrings("script", diag.flag.?);
 }
 
 test "enum expected lists tags" {

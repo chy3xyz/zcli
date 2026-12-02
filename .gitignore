@@ -7,3 +7,6 @@ codedb.snapshot
 .DS_Store
 _ref/
 docs/superpowers/
+
+# Local / CI smoke artifacts from examples/demo
+examples/demo/*.txt
