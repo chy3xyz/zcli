@@ -11,6 +11,8 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
+            // libc so style.detect_color() can honor NO_COLOR via getenv.
+            .link_libc = true,
         }),
     });
     exe.root_module.addImport("zcli", dep.module("zcli"));

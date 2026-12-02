@@ -55,12 +55,14 @@ jobs:
         run: |
           set -euo pipefail
           zig build
-          zig build run -- --help
-          zig build run -- --verbose run -n deploy.sh
-          zig build run -- run --help | tee subhelp.txt
+          # Run the installed binary directly so stderr redirects see demo output
+          # (`zig build run` can swallow child diagnostics into its own summary).
+          demo=./zig-out/bin/demo
+          "$demo" --help >/dev/null
+          "$demo" --verbose run -n deploy.sh
+          "$demo" run --help >/dev/null 2>subhelp.txt
           grep -q 'Usage: run' subhelp.txt
-          # Error path should print diagnostic details.
-          if zig build run -- --nope 2>err.txt; then
+          if "$demo" --nope >/dev/null 2>err.txt; then
             echo "expected failure for unknown flag" >&2
             exit 1
           fi
