@@ -4,6 +4,7 @@ const std = @import("std");
 
 pub const ParseError = error{
     UnknownFlag,
+    MissingFlag,
     MissingFlagValue,
     InvalidFlagValue,
     MissingPositionalArg,

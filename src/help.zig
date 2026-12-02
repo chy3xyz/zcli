@@ -44,17 +44,24 @@ fn print_default_val(writer: anytype, comptime T: type, ptr: *const anyopaque) !
 }
 
 pub fn print_help(writer: anytype, comptime Cmd: type) !void {
+    const meta = comptime command.meta(Cmd);
+    return print_help_named(writer, Cmd, meta.name);
+}
+
+/// Like `print_help`, but uses `display_name` in the title/usage line.
+/// Useful for nested subcommands whose CLI token differs from the Zig type name.
+pub fn print_help_named(writer: anytype, comptime Cmd: type, display_name: []const u8) !void {
     const info = @typeInfo(Cmd).@"struct";
     const s = style.detect_color();
     const meta = comptime command.meta(Cmd);
 
     if (meta.help.len > 0) {
-        try writer.print("{s}{s}{s} - {s}\n\n", .{ s.bold, meta.name, s.reset, meta.help });
+        try writer.print("{s}{s}{s} - {s}\n\n", .{ s.bold, display_name, s.reset, meta.help });
     } else {
-        try writer.print("{s}{s}{s}\n\n", .{ s.bold, meta.name, s.reset });
+        try writer.print("{s}{s}{s}\n\n", .{ s.bold, display_name, s.reset });
     }
 
-    try writer.print("Usage: {s}", .{meta.name});
+    try writer.print("Usage: {s}", .{display_name});
 
     var has_positionals = false;
 
@@ -132,9 +139,8 @@ pub fn print_help(writer: anytype, comptime Cmd: type) !void {
             const kind = comptime command.field_kind(Cmd, name, field_type);
             if (kind == .positional) {
                 const help_str = comptime command.field_help(Cmd, name);
-                const display_name = name;
-                const spaces = max_width + padding - display_name.len;
-                try writer.print("   {s}", .{display_name});
+                const spaces = max_width + padding - name.len;
+                try writer.print("   {s}", .{name});
                 try write_spaces(writer, spaces);
                 try writer.print("{s}", .{help_str});
                 if (attrs.default_value_ptr == null and @typeInfo(field_type) != .optional and field_type != []const []const u8) {
@@ -192,15 +198,57 @@ pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
     }
     // Built-in -h/--help means options are always available.
     try writer.print(" [options]", .{});
+    inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, name, field_type) != .positional) continue;
+        const is_opt = comptime @typeInfo(field_type) == .optional;
+        const is_variadic = comptime field_type == []const []const u8;
+        const has_default = attrs.default_value_ptr != null;
+        if (!is_opt and !is_variadic and !has_default) {
+            try writer.print(" <{s}>", .{name});
+        } else if (is_variadic) {
+            try writer.print(" [{s}...]", .{name});
+        } else {
+            try writer.print(" [{s}]", .{name});
+        }
+    }
     if (has_subcommands) try writer.print(" <command>", .{});
     try writer.print("\n", .{});
+}
+
+/// Print help for the command that requested it.
+/// When `diag.flag` holds a subcommand token (set by the parser on nested
+/// `--help`/`-h`), prints that subcommand's help using the CLI field name.
+pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnostic) !void {
+    if (diag.err == error.HelpRequested) {
+        if (diag.flag) |sub_name| {
+            const info = @typeInfo(Cmd).@"struct";
+            inline for (info.field_names, info.field_types) |name, field_type| {
+                if (comptime command.is_struct(field_type)) {
+                    if (std.mem.eql(u8, name, sub_name)) {
+                        return print_help_named(writer, field_type, name);
+                    }
+                }
+            }
+        }
+    }
+    try print_help(writer, Cmd);
 }
 
 pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {
     const s = style.detect_color();
     try writer.print("{s}error{s}: {s}\n", .{ s.red, s.reset, @errorName(diag.err) });
     if (diag.flag) |name| {
-        try writer.print("  flag: --{s}\n", .{name});
+        const label_is_arg = diag.err == error.MissingPositionalArg or diag.err == error.TooManyPositionalArgs;
+        if (diag.err == error.HelpRequested) {
+            try writer.print("  command: {s}\n", .{name});
+        } else if (label_is_arg) {
+            try writer.print("  arg: {s}\n", .{name});
+        } else if (name.len == 1) {
+            try writer.print("  flag: -{s}\n", .{name});
+        } else {
+            try writer.print("  flag: --{s}\n", .{name});
+        }
     }
     if (diag.expected) |text| {
         try writer.print("  expected: {s}\n", .{text});
@@ -270,3 +318,55 @@ test "print_usage includes options and command" {
     try std.testing.expect(std.mem.indexOf(u8, text, "Usage: tool [options] <command>") != null);
 }
 
+test "print_usage includes positionals" {
+    const Cmd = struct {
+        pub const zcli_name = "tool";
+        script: []const u8,
+    };
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_usage(&aw.writer, Cmd);
+    const text = aw.writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "Usage: tool [options] <script>") != null);
+}
+
+test "print_requested_help routes nested --help to subcommand" {
+    const RunCmd = struct {
+        pub const zcli_help = "Run your workflow";
+        script: []const u8 = "",
+    };
+    const Root = struct {
+        pub const zcli_name = "demo";
+        run: RunCmd,
+    };
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_requested_help(&aw.writer, Root, .{
+        .err = error.HelpRequested,
+        .flag = "run",
+        .got = "--help",
+    });
+    const text = aw.writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "run - Run your workflow") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Usage: run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "demo -") == null);
+}
+
+test "print_diagnostic labels positionals and short flags" {
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_diagnostic(&aw.writer, .{
+        .err = error.MissingPositionalArg,
+        .flag = "script",
+        .expected = "script",
+    });
+    try std.testing.expect(std.mem.indexOf(u8, aw.writer.buffered(), "arg: script") != null);
+
+    aw.writer.end = 0;
+    try print_diagnostic(&aw.writer, .{
+        .err = error.UnknownFlag,
+        .flag = "x",
+        .got = "-x",
+    });
+    try std.testing.expect(std.mem.indexOf(u8, aw.writer.buffered(), "flag: -x") != null);
+}

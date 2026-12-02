@@ -127,7 +127,12 @@ pub fn meta(comptime Cmd: type) CommandMeta {
 
     inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
         if (comptime is_struct(field_type)) {
+            if (comptime meta(field_type).subcommands.len > 0) {
+                @compileError("nested subcommands are not supported yet (max depth 1): field '" ++ name ++ "'");
+            }
             comptime var sub = meta(field_type);
+            // Help lists the CLI token (field name), not the Zig type name.
+            sub.name = name;
             if (comptime field_options_value(options, name)) |opts| {
                 if (opts.help) |h| {
                     if (h.len > 0) sub.help = h;
@@ -139,7 +144,7 @@ pub fn meta(comptime Cmd: type) CommandMeta {
                 @compileError("unsupported field type for arg: " ++ name);
             }
             const kind = comptime field_kind(Cmd, name, field_type);
-            const required = kind == .positional and !is_optional(field_type) and field_type != []const []const u8 and attrs.default_value_ptr == null;
+            const required = comptime (attrs.default_value_ptr == null and !is_optional(field_type) and field_type != []const []const u8 and field_type != bool);
             const opts = comptime field_options_value(options, name);
             const help_text: []const u8 = if (opts) |o| (o.help orelse "") else "";
             const shortcut_text: ?[]const u8 = if (opts) |o| o.shortcut else null;
@@ -163,15 +168,35 @@ pub fn meta(comptime Cmd: type) CommandMeta {
     };
 }
 
+/// Enum of nested-struct field names only (flags/positionals excluded).
+pub fn SubcommandEnum(comptime Cmd: type) type {
+    const info = @typeInfo(Cmd).@"struct";
+    comptime var names: []const []const u8 = &.{};
+    inline for (info.field_names, info.field_types) |name, field_type| {
+        if (comptime is_struct(field_type)) {
+            names = names ++ .{name};
+        }
+    }
+    if (names.len == 0) {
+        @compileError("SubcommandEnum requires at least one subcommand on " ++ @typeName(Cmd));
+    }
+    const TagInt = std.math.IntFittingRange(0, names.len - 1);
+    comptime var values: [names.len]TagInt = undefined;
+    for (&values, 0..) |*slot, i| {
+        slot.* = @intCast(i);
+    }
+    return @Enum(TagInt, .exhaustive, names, &values);
+}
+
 /// Result(Cmd) is Cmd for leaf commands, or a struct carrying the active
 /// subcommand tag plus the full command value for parent commands.
 pub fn Result(comptime Cmd: type) type {
     const m = meta(Cmd);
     if (m.subcommands.len == 0) return Cmd;
 
-    const FieldEnum = std.meta.FieldEnum(Cmd);
+    const Active = SubcommandEnum(Cmd);
     return struct {
-        active: FieldEnum,
+        active: Active,
         value: Cmd,
     };
 }
@@ -216,4 +241,16 @@ test "cmd_name strips module prefix and respects zcli_name" {
         verbose: bool = false,
     };
     try std.testing.expectEqualStrings("myapp", cmd_name(Named));
+}
+
+test "SubcommandEnum excludes parent flags" {
+    const RunCmd = struct { script: []const u8 };
+    const Root = struct {
+        verbose: bool = false,
+        run: RunCmd,
+    };
+    const Active = SubcommandEnum(Root);
+    try std.testing.expectEqual(@as(usize, 1), @typeInfo(Active).@"enum".field_names.len);
+    try std.testing.expectEqualStrings("run", @typeInfo(Active).@"enum".field_names[0]);
+    try std.testing.expectEqual(Active.run, @field(Active, "run"));
 }

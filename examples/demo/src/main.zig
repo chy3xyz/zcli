@@ -64,7 +64,7 @@ pub fn main(init: std.process.Init) !void {
     var diag: zcli.Diagnostic = undefined;
     const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
         error.HelpRequested => {
-            try zcli.print_help(stderr, Root);
+            try zcli.print_requested_help(stderr, Root, diag);
             try stderr.flush();
             return;
         },

@@ -69,6 +69,12 @@ pub fn print_help(writer: anytype, comptime Cmd: type) !void {
     return help.print_help(writer, Cmd);
 }
 
+/// Print help for the command that raised `error.HelpRequested`.
+/// Nested `--help`/`-h` fills `diag.flag` with the subcommand token.
+pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnostic) !void {
+    return help.print_requested_help(writer, Cmd, diag);
+}
+
 pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
     return help.print_usage(writer, Cmd);
 }
@@ -80,20 +86,17 @@ pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {
 /// Dispatch a parsed parent command to handler functions.
 /// `handlers` must be a struct with one field per subcommand, where each
 /// field is a function accepting the subcommand result type.
+/// Parent flags remain on `parsed.value` for the caller to read.
 pub fn execute(comptime Cmd: type, parsed: anytype, handlers: anytype) !void {
     if (command.Result(Cmd) == Cmd) {
         @compileError("execute() is only for parent commands with subcommands");
     }
-    // `active` is FieldEnum(Cmd) and includes flags; only dispatch struct fields.
+    // `active` is SubcommandEnum(Cmd) — flags/positionals are not tags.
     switch (parsed.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
-            const FieldType = @TypeOf(@field(parsed.value, field_name));
-            if (comptime command.is_struct(FieldType)) {
-                const handler = @field(handlers, field_name);
-                const field_value = @field(parsed.value, field_name);
-                try handler(field_value);
-            }
+            const handler = @field(handlers, field_name);
+            try handler(@field(parsed.value, field_name));
         },
     }
 }

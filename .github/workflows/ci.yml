@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Don't cancel in-progress matrix legs (macOS often queues); only collapse duplicate pushes.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -17,6 +18,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +34,9 @@ jobs:
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: ${{ steps.zigver.outputs.version }}
+
+      - name: Format check
+        run: zig fmt --check build.zig build.zig.zon src examples
 
       - name: Test
         run: |
@@ -50,4 +55,11 @@ jobs:
           zig build
           zig build run -- --help
           zig build run -- --verbose run -n deploy.sh
+          # Error path should print diagnostic details.
+          if zig build run -- --nope 2>err.txt; then
+            echo "expected failure for unknown flag" >&2
+            exit 1
+          fi
+          grep -q 'UnknownFlag' err.txt
+          grep -q 'flag:' err.txt
         working-directory: examples/demo

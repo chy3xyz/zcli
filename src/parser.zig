@@ -21,7 +21,14 @@ fn expected_for(comptime T: type) []const u8 {
         .bool => "true|false",
         .int => "integer",
         .float => "number",
-        .@"enum" => "enum value",
+        .@"enum" => |info| comptime blk: {
+            var joined: []const u8 = "";
+            for (info.field_names, 0..) |name, i| {
+                if (i > 0) joined = joined ++ "|";
+                joined = joined ++ name;
+            }
+            break :blk joined;
+        },
         .optional => |info| expected_for(info.child),
         .pointer => "string",
         else => @typeName(T),
@@ -141,6 +148,10 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         if (attrs.default_value_ptr) |ptr| {
             const v: *const field_type = @ptrCast(@alignCast(ptr));
             @field(out, name) = v.*;
+        } else if (comptime field_type == bool) {
+            @field(out, name) = false;
+        } else if (comptime command.is_optional(field_type)) {
+            @field(out, name) = null;
         }
     }
 
@@ -161,7 +172,7 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         const arg = args.items[0];
 
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            return error.HelpRequested;
+            return diag.fail(error.HelpRequested, null, null, arg);
         }
 
         if (std.mem.eql(u8, arg, "--")) {
@@ -181,16 +192,8 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         }
     }
 
-    inline for (info.field_names, info.field_types) |name, field_type| {
-        if (comptime command.is_struct(field_type)) continue;
-        if (comptime command.field_kind(Cmd, name, field_type) == .flag and field_type == []const []const u8) {
-            if (slice_lists.getPtr(name)) |list| {
-                @field(out, name) = try list.toOwnedSlice(allocator);
-            } else {
-                @field(out, name) = &.{};
-            }
-        }
-    }
+    try flush_slice_flags(Cmd, out, allocator, &slice_lists);
+    try require_missing_flags(Cmd, &seen, diag);
 
     var pos_idx: usize = 0;
     inline for (info.field_names, info.field_types) |name, field_type| {
@@ -220,6 +223,48 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
 
     if (pos_idx < positionals.items.len) {
         return diag.fail(error.TooManyPositionalArgs, null, null, positionals.items[pos_idx]);
+    }
+}
+
+fn flush_slice_flags(
+    comptime Cmd: type,
+    out: *Cmd,
+    allocator: Allocator,
+    slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
+) ParseError!void {
+    const info = @typeInfo(Cmd).@"struct";
+    inline for (info.field_names, info.field_types) |name, field_type| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, name, field_type) == .flag and field_type == []const []const u8) {
+            if (slice_lists.getPtr(name)) |list| {
+                @field(out, name) = try list.toOwnedSlice(allocator);
+            } else {
+                @field(out, name) = &.{};
+            }
+        }
+    }
+}
+
+fn require_missing_flags(comptime Cmd: type, seen: []const bool, diag: DiagCtx) ParseError!void {
+    const info = @typeInfo(Cmd).@"struct";
+    inline for (info.field_names, info.field_types, info.field_attrs, 0..) |name, field_type, attrs, field_idx| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, name, field_type) != .flag) continue;
+        if (comptime field_type == bool or field_type == []const []const u8 or command.is_optional(field_type)) continue;
+        if (comptime attrs.default_value_ptr != null) continue;
+        if (!seen[field_idx]) {
+            return diag.fail(error.MissingFlag, name, expected_for(field_type), null);
+        }
+    }
+}
+
+fn free_slice_fields(comptime Cmd: type, value: *const Cmd, allocator: Allocator) void {
+    const info = @typeInfo(Cmd).@"struct";
+    inline for (info.field_names, info.field_types) |name, field_type| {
+        if (comptime field_type == []const []const u8) {
+            const slice = @field(value, name);
+            if (slice.len > 0) allocator.free(slice);
+        }
     }
 }
 
@@ -374,6 +419,10 @@ pub fn parse_with_diag(
                 if (attrs.default_value_ptr) |ptr| {
                     const v: *const field_type = @ptrCast(@alignCast(ptr));
                     @field(parent_val, name) = v.*;
+                } else if (comptime field_type == bool) {
+                    @field(parent_val, name) = false;
+                } else if (comptime command.is_optional(field_type)) {
+                    @field(parent_val, name) = null;
                 }
             }
         }
@@ -381,7 +430,10 @@ pub fn parse_with_diag(
         while (args.items.len > 0) {
             const first = args.items[0];
             if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
-                return error.HelpRequested;
+                return ctx.fail(error.HelpRequested, null, null, first);
+            }
+            if (std.mem.eql(u8, first, "--")) {
+                return ctx.fail(error.UnknownCommand, null, "<command>", first);
             }
 
             var matched_sub = false;
@@ -390,9 +442,20 @@ pub fn parse_with_diag(
                     if (std.mem.eql(u8, name, first)) {
                         matched_sub = true;
                         _ = args.orderedRemove(0);
-                        @field(parent_val, name) = try parse_with_diag(field_type, args.items, allocator, diag);
+                        try flush_slice_flags(Cmd, &parent_val, allocator, &slice_lists);
+                        try require_missing_flags(Cmd, &seen, ctx);
+                        @field(parent_val, name) = parse_with_diag(field_type, args.items, allocator, diag) catch |err| {
+                            // Bubble HelpRequested with the CLI token so callers can
+                            // print this subcommand's help instead of the root's.
+                            if (err == error.HelpRequested) {
+                                if (diag) |d| {
+                                    if (d.flag == null) d.flag = name;
+                                }
+                            }
+                            return err;
+                        };
                         return .{
-                            .active = @field(std.meta.FieldEnum(Cmd), name),
+                            .active = @field(command.SubcommandEnum(Cmd), name),
                             .value = parent_val,
                         };
                     }
@@ -423,27 +486,22 @@ pub fn free(comptime Cmd: type, value: *const command.Result(Cmd), allocator: Al
 }
 
 fn free_cmd(comptime Cmd: type, value: *const Cmd, allocator: Allocator) void {
+    free_slice_fields(Cmd, value, allocator);
     const info = @typeInfo(Cmd).@"struct";
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) {
             free(field_type, &@field(value, name), allocator);
-        } else if (comptime field_type == []const []const u8) {
-            const slice = @field(value, name);
-            if (slice.len > 0) {
-                allocator.free(slice);
-            }
         }
     }
 }
 
 fn free_parent(comptime Cmd: type, value: *const command.Result(Cmd), allocator: Allocator) void {
+    free_slice_fields(Cmd, &value.value, allocator);
     switch (value.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
             const FieldType = @TypeOf(@field(value.value, field_name));
-            if (comptime command.is_struct(FieldType)) {
-                free(FieldType, &@field(value.value, field_name), allocator);
-            }
+            free(FieldType, &@field(value.value, field_name), allocator);
         },
     }
 }
@@ -457,7 +515,7 @@ test "parse bool flag" {
 
 test "parse int flag" {
     const Cmd = struct { count: u32 = 0 };
-    const result = try parse(Cmd, &.{"--count", "5"}, std.testing.allocator);
+    const result = try parse(Cmd, &.{ "--count", "5" }, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqual(@as(u32, 5), result.count);
 }
@@ -701,4 +759,62 @@ test "help requested error" {
     const Cmd = struct { verbose: bool = false };
     const err = parse(Cmd, &.{"--help"}, std.testing.allocator);
     try std.testing.expectError(error.HelpRequested, err);
+}
+
+test "nested help requested annotates subcommand token" {
+    const RunCmd = struct {
+        script: []const u8 = "",
+    };
+    const Root = struct {
+        verbose: bool = false,
+        run: RunCmd,
+    };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Root, &.{ "run", "--help" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.HelpRequested, err);
+    try std.testing.expectEqualStrings("run", diag.flag.?);
+    try std.testing.expectEqualStrings("--help", diag.got.?);
+}
+
+test "missing required flag errors" {
+    const Cmd = struct { count: u32 };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{}, std.testing.allocator, &diag);
+    try std.testing.expectError(error.MissingFlag, err);
+    try std.testing.expectEqualStrings("count", diag.flag.?);
+}
+
+test "parent slice flags are collected and freed" {
+    const RunCmd = struct { script: []const u8 };
+    const Root = struct {
+        include: []const []const u8 = &.{},
+        run: RunCmd,
+        pub const zcli_options = .{
+            .include = .{ .kind = .flag },
+        };
+    };
+    const result = try parse(Root, &.{ "--include", "a", "--include", "b", "run", "deploy.sh" }, std.testing.allocator);
+    defer free(Root, &result, std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), result.value.include.len);
+    try std.testing.expectEqualStrings("a", result.value.include[0]);
+    try std.testing.expectEqualStrings("deploy.sh", result.value.run.script);
+    try std.testing.expect(result.active == .run);
+}
+
+test "unknown command fills diagnostic" {
+    const RunCmd = struct { script: []const u8 = "" };
+    const Root = struct { run: RunCmd };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Root, &.{"nope"}, std.testing.allocator, &diag);
+    try std.testing.expectError(error.UnknownCommand, err);
+    try std.testing.expectEqualStrings("nope", diag.got.?);
+}
+
+test "enum expected lists tags" {
+    const Level = enum { debug, info, warn };
+    const Cmd = struct { level: Level = .info };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{ "--level", "trace" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.InvalidFlagValue, err);
+    try std.testing.expectEqualStrings("debug|info|warn", diag.expected.?);
 }

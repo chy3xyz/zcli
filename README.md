@@ -27,7 +27,7 @@ Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zi
 Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
 
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.3/zcli-v0.3.3.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.4/zcli-v0.3.4.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -36,8 +36,8 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.3/zcli-v0.3.3.tar.gz",
-            .hash = "zcli-0.3.3-CR5cGXIAAQCo243cA8dITjoRF8fm5VFWS-wucN3gDFVe",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.4/zcli-v0.3.4.tar.gz",
+            .hash = "<zig-will-fill-this>",
         },
     },
 }
@@ -143,7 +143,7 @@ pub fn main(init: std.process.Init) !void {
     var diag: zcli.Diagnostic = undefined;
     const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
         error.HelpRequested => {
-            try zcli.print_help(stderr, Root);
+            try zcli.print_requested_help(stderr, Root, diag);
             try stderr.flush();
             return;
         },
@@ -236,6 +236,7 @@ const RunCmd = struct {
 ```zig
 pub const ParseError = error{
     UnknownFlag,
+    MissingFlag,
     MissingFlagValue,
     InvalidFlagValue,
     MissingPositionalArg,
@@ -247,13 +248,15 @@ pub const ParseError = error{
 };
 ```
 
+Non-optional flags without defaults are required (`error.MissingFlag`). Nested subcommands are limited to depth 1 for now. Parent `Result.active` is a `SubcommandEnum` (flags are not tags). Use `print_requested_help` on `error.HelpRequested` so `run --help` prints the subcommand help.
+
 The parser never calls `std.process.exit`. Prefer `parse_with_diag` so failures include flag/expected/got details:
 
 ```zig
 var diag: zcli.Diagnostic = undefined;
 const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
     error.HelpRequested => {
-        try zcli.print_help(writer, Root);
+        try zcli.print_requested_help(writer, Root, diag);
         return;
     },
     else => {
@@ -272,6 +275,7 @@ const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |e
 - `zcli.free(Cmd, &result, allocator)` — Free heap-allocated slice fields.
 - `zcli.execute(Cmd, result, handlers)` — Dispatch active subcommand results to corresponding handler functions.
 - `zcli.print_help(writer, Cmd)` — Render colorized help output (title, usage, positionals, flags, defaults).
+- `zcli.print_requested_help(writer, Cmd, diag)` — Print root or nested subcommand help for `HelpRequested`.
 - `zcli.print_usage(writer, Cmd)` — Render standard usage line.
 - `zcli.print_diagnostic(writer, diagnostic)` — Render formatted parse error diagnostic.
 

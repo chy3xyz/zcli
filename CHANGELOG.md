@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
+### Added
+
+- `SubcommandEnum(Cmd)` — `Result.active` only lists nested command fields (safe `switch`).
+- `error.MissingFlag` for required non-optional flags without defaults.
+- Parent-level repeatable slice flags are collected and freed correctly.
+- Compile error when nested subcommands exceed depth 1.
+- Diagnostic labels distinguish `arg:` vs `--flag` / `-x`; enum `expected` lists tags.
+- `print_usage` includes positional placeholders.
+- `print_requested_help` — nested `run --help` prints the subcommand help (CLI field name).
+
+### Changed
+
+- CI: keep matrix jobs from canceling each other mid-queue; add `zig fmt --check`.
+- Demo / README use `print_requested_help` for `HelpRequested`.
+
 ## [0.3.3] - 2026-12-02
 
 ### Added
