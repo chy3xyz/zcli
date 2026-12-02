@@ -27,7 +27,7 @@ Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zi
 Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
 
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.2/zcli-v0.3.2.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.3/zcli-v0.3.3.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -36,8 +36,8 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.2/zcli-v0.3.2.tar.gz",
-            .hash = "zcli-0.3.2-CR5cGVz7AAB6I6aCI_GEYWRAzuDj918zvuqE5wU6sRwl",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.3/zcli-v0.3.3.tar.gz",
+            .hash = "<zig-will-fill-this>",
         },
     },
 }
@@ -140,14 +140,15 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const parsed = zcli.parse(Root, args.items, allocator) catch |err| switch (err) {
+    var diag: zcli.Diagnostic = undefined;
+    const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
         error.HelpRequested => {
             try zcli.print_help(stderr, Root);
             try stderr.flush();
             return;
         },
         else => {
-            try zcli.print_diagnostic(stderr, .{ .err = err });
+            try zcli.print_diagnostic(stderr, diag);
             try stderr.flush();
             std.process.exit(1);
         },
@@ -246,16 +247,17 @@ pub const ParseError = error{
 };
 ```
 
-The parser never calls `std.process.exit`. You can handle `error.HelpRequested` directly or print formatted diagnostics using `zcli.print_diagnostic`:
+The parser never calls `std.process.exit`. Prefer `parse_with_diag` so failures include flag/expected/got details:
 
 ```zig
-const parsed = zcli.parse(Root, args.items, allocator) catch |err| switch (err) {
+var diag: zcli.Diagnostic = undefined;
+const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
     error.HelpRequested => {
         try zcli.print_help(writer, Root);
         return;
     },
     else => {
-        try zcli.print_diagnostic(writer, .{ .err = err });
+        try zcli.print_diagnostic(writer, diag);
         std.process.exit(1);
     },
 };
@@ -266,6 +268,7 @@ const parsed = zcli.parse(Root, args.items, allocator) catch |err| switch (err) 
 ## API Overview
 
 - `zcli.parse(Cmd, args, allocator)` — Parse CLI arguments into a typed struct or subcommand result.
+- `zcli.parse_with_diag(Cmd, args, allocator, &diag)` — Same as `parse`, filling `Diagnostic` on failure.
 - `zcli.free(Cmd, &result, allocator)` — Free heap-allocated slice fields.
 - `zcli.execute(Cmd, result, handlers)` — Dispatch active subcommand results to corresponding handler functions.
 - `zcli.print_help(writer, Cmd)` — Render colorized help output (title, usage, positionals, flags, defaults).

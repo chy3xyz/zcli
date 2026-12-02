@@ -5,141 +5,137 @@ const Error = @import("error.zig");
 const command = @import("command.zig");
 
 const ParseError = Error.ParseError;
+const Diagnostic = Error.Diagnostic;
 const Allocator = std.mem.Allocator;
 
+fn is_bool_flag(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .bool => true,
+        .optional => |info| info.child == bool,
+        else => false,
+    };
+}
+
+fn expected_for(comptime T: type) []const u8 {
+    return switch (@typeInfo(T)) {
+        .bool => "true|false",
+        .int => "integer",
+        .float => "number",
+        .@"enum" => "enum value",
+        .optional => |info| expected_for(info.child),
+        .pointer => "string",
+        else => @typeName(T),
+    };
+}
+
 fn parse_flag_value(comptime T: type, raw: []const u8) ParseError!T {
-    if (T == bool) {
-        if (std.mem.eql(u8, raw, "true")) return true;
-        if (std.mem.eql(u8, raw, "false")) return false;
-        return error.InvalidFlagValue;
-    }
-    if (@typeInfo(T) == .int) {
-        return std.fmt.parseInt(T, raw, 10) catch return error.InvalidFlagValue;
-    }
-    if (@typeInfo(T) == .float) {
-        return std.fmt.parseFloat(T, raw) catch return error.InvalidFlagValue;
-    }
-    if (T == []const u8) {
-        return raw;
-    }
-    if (@typeInfo(T) == .@"enum") {
-        return std.meta.stringToEnum(T, raw) orelse return error.InvalidFlagValue;
-    }
-    if (@typeInfo(T) == .optional) {
-        return try parse_flag_value(@typeInfo(T).optional.child, raw);
-    }
-    @compileError("unsupported flag type: " ++ @typeName(T));
+    return switch (@typeInfo(T)) {
+        .bool => blk: {
+            if (std.mem.eql(u8, raw, "true")) break :blk true;
+            if (std.mem.eql(u8, raw, "false")) break :blk false;
+            break :blk error.InvalidFlagValue;
+        },
+        .int => std.fmt.parseInt(T, raw, 10) catch error.InvalidFlagValue,
+        .float => std.fmt.parseFloat(T, raw) catch error.InvalidFlagValue,
+        .@"enum" => std.meta.stringToEnum(T, raw) orelse error.InvalidFlagValue,
+        .optional => |info| try parse_flag_value(info.child, raw),
+        .pointer => if (T == []const u8) raw else @compileError("unsupported flag type: " ++ @typeName(T)),
+        else => @compileError("unsupported flag type: " ++ @typeName(T)),
+    };
 }
 
-fn parse_one_flag(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, allocator: Allocator) ParseError!void {
-    _ = allocator;
-    if (args.items.len == 0) return;
-    const arg = args.items[0];
+const DiagCtx = struct {
+    diag: ?*Diagnostic = null,
 
-    if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-        return error.HelpRequested;
-    }
-
-    const info = @typeInfo(Cmd).@"struct";
-
-    if (std.mem.startsWith(u8, arg, "--")) {
-        const rest = arg[2..];
-        const eql_idx = std.mem.indexOf(u8, rest, "=");
-        const name = if (eql_idx) |i| rest[0..i] else rest;
-        const has_inline_value = eql_idx != null;
-
-        var matched = false;
-        inline for (info.field_names, info.field_types) |field_name, field_type| {
-            if (comptime command.is_struct(field_type)) continue;
-            if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
-
-            if (std.mem.eql(u8, name, field_name)) {
-                const is_bool = comptime field_type == bool or
-                    (@typeInfo(field_type) == .optional and
-                     @typeInfo(field_type).optional.child == bool);
-
-                if (is_bool) {
-                    if (has_inline_value) {
-                        const raw_value = rest[eql_idx.? + 1 ..];
-                        @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                    } else {
-                        @field(out, field_name) = true;
-                    }
-                    _ = args.orderedRemove(0);
-                } else {
-                    const raw_value = blk: {
-                        if (has_inline_value) {
-                            break :blk rest[eql_idx.? + 1 ..];
-                        } else {
-                            if (args.items.len < 2) return error.MissingFlagValue;
-                            _ = args.orderedRemove(0);
-                            break :blk args.items[0];
-                        }
-                    };
-                    _ = args.orderedRemove(0);
-                    @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                }
-                matched = true;
-                break;
-            }
+    fn fail(
+        self: DiagCtx,
+        err: ParseError,
+        flag: ?[]const u8,
+        expected: ?[]const u8,
+        got: ?[]const u8,
+    ) ParseError {
+        if (self.diag) |d| {
+            d.* = .{
+                .err = err,
+                .flag = flag,
+                .expected = expected,
+                .got = got,
+            };
         }
-        if (!matched) return error.UnknownFlag;
-    } else if (std.mem.startsWith(u8, arg, "-") and arg.len > 1) {
-        const rest = arg[1..];
-        var idx: usize = 0;
-        _ = args.orderedRemove(0);
-
-        while (idx < rest.len) {
-            const ch = rest[idx];
-            var matched = false;
-
-            inline for (info.field_names, info.field_types) |field_name, field_type| {
-                if (comptime command.is_struct(field_type)) continue;
-                if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
-
-                const shortcut = comptime command.field_shortcut(Cmd, field_name);
-                const matches_sc = shortcut != null and shortcut.?.len == 1 and shortcut.?[0] == ch;
-                const matches_name = field_name.len == 1 and field_name[0] == ch;
-
-                if (matches_sc or matches_name) {
-                    matched = true;
-                    const is_bool = comptime field_type == bool or
-                        (@typeInfo(field_type) == .optional and
-                         @typeInfo(field_type).optional.child == bool);
-
-                    if (is_bool) {
-                        @field(out, field_name) = true;
-                        idx += 1;
-                    } else {
-                        if (idx + 1 < rest.len and rest[idx + 1] == '=') {
-                            const raw_value = rest[idx + 2 ..];
-                            @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                            idx = rest.len;
-                        } else if (idx + 1 < rest.len) {
-                            const raw_value = rest[idx + 1 ..];
-                            @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                            idx = rest.len;
-                        } else {
-                            if (args.items.len == 0) return error.MissingFlagValue;
-                            const raw_value = args.orderedRemove(0);
-                            @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                            idx = rest.len;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!matched) return error.UnknownFlag;
-        }
-    } else {
-        return error.UnknownFlag;
+        return err;
     }
+};
+
+fn mark_seen(seen: []bool, field_idx: usize, diag: DiagCtx, flag_name: []const u8) ParseError!void {
+    if (seen[field_idx]) return diag.fail(error.DuplicateFlag, flag_name, null, flag_name);
+    seen[field_idx] = true;
 }
 
-fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, allocator: Allocator) ParseError!void {
-    const info = @typeInfo(Cmd).@"struct";
+fn append_slice_value(
+    slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
+    allocator: Allocator,
+    field_name: []const u8,
+    raw_value: []const u8,
+) ParseError!void {
+    const gop = try slice_lists.getOrPut(field_name);
+    if (!gop.found_existing) {
+        gop.value_ptr.* = std.ArrayList([]const u8).empty;
+    }
+    try gop.value_ptr.append(allocator, raw_value);
+}
 
-    // Apply defaults.
+fn take_long_value(
+    args: *std.ArrayList([]const u8),
+    rest: []const u8,
+    eql_idx: ?usize,
+    diag: DiagCtx,
+    flag_name: []const u8,
+) ParseError![]const u8 {
+    if (eql_idx) |i| return rest[i + 1 ..];
+    if (args.items.len < 2) return diag.fail(error.MissingFlagValue, flag_name, "value", null);
+    _ = args.orderedRemove(0);
+    return args.items[0];
+}
+
+fn take_short_value(
+    args: *std.ArrayList([]const u8),
+    rest: []const u8,
+    idx: *usize,
+    diag: DiagCtx,
+    flag_name: []const u8,
+) ParseError![]const u8 {
+    if (idx.* + 1 < rest.len and rest[idx.* + 1] == '=') {
+        const val = rest[idx.* + 2 ..];
+        idx.* = rest.len;
+        return val;
+    }
+    if (idx.* + 1 < rest.len) {
+        const val = rest[idx.* + 1 ..];
+        idx.* = rest.len;
+        return val;
+    }
+    if (args.items.len == 0) return diag.fail(error.MissingFlagValue, flag_name, "value", null);
+    const val = args.orderedRemove(0);
+    idx.* = rest.len;
+    return val;
+}
+
+fn apply_parsed_value(
+    comptime field_type: type,
+    comptime field_name: []const u8,
+    out: anytype,
+    raw_value: []const u8,
+    diag: DiagCtx,
+) ParseError!void {
+    @field(out, field_name) = parse_flag_value(field_type, raw_value) catch |err| {
+        return diag.fail(err, field_name, expected_for(field_type), raw_value);
+    };
+}
+
+fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, allocator: Allocator, diag: DiagCtx) ParseError!void {
+    const info = @typeInfo(Cmd).@"struct";
+    const field_count = info.field_names.len;
+
     inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
         if (comptime command.is_struct(field_type)) continue;
         if (attrs.default_value_ptr) |ptr| {
@@ -151,8 +147,8 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
     var positionals = std.ArrayList([]const u8).empty;
     defer positionals.deinit(allocator);
 
-    var seen_mask: u64 = 0;
-    var slice_lists: std.StringHashMap(std.ArrayList([]const u8)) = std.StringHashMap(std.ArrayList([]const u8)).init(allocator);
+    var seen: [field_count]bool = @splat(false);
+    var slice_lists: std.StringHashMap(std.ArrayList([]const u8)) = .init(allocator);
     defer {
         var it = slice_lists.valueIterator();
         while (it.next()) |list| {
@@ -177,151 +173,14 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         }
 
         if (std.mem.startsWith(u8, arg, "--")) {
-            const rest = arg[2..];
-            const eql_idx = std.mem.indexOf(u8, rest, "=");
-            const name = if (eql_idx) |i| rest[0..i] else rest;
-            const has_inline_value = eql_idx != null;
-
-            var matched = false;
-            inline for (info.field_names, info.field_types, 0..) |field_name, field_type, field_idx| {
-                if (comptime command.is_struct(field_type)) continue;
-                if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
-
-                if (std.mem.eql(u8, name, field_name)) {
-                    if (comptime field_type == []const []const u8) {
-                        const raw_value = blk: {
-                            if (has_inline_value) {
-                                break :blk rest[eql_idx.? + 1 ..];
-                            } else {
-                                if (args.items.len < 2) return error.MissingFlagValue;
-                                _ = args.orderedRemove(0);
-                                break :blk args.items[0];
-                            }
-                        };
-                        _ = args.orderedRemove(0);
-                        var gop = try slice_lists.getOrPut(field_name);
-                        if (!gop.found_existing) {
-                            gop.value_ptr.* = std.ArrayList([]const u8).empty;
-                        }
-                        try gop.value_ptr.append(allocator, raw_value);
-                    } else {
-                        const mask = @as(u64, 1) << @truncate(field_idx);
-                        if ((seen_mask & mask) != 0) return error.DuplicateFlag;
-                        seen_mask |= mask;
-
-                        const is_bool = comptime field_type == bool or
-                            (@typeInfo(field_type) == .optional and
-                             @typeInfo(field_type).optional.child == bool);
-
-                        if (is_bool) {
-                            if (has_inline_value) {
-                                const raw_value = rest[eql_idx.? + 1 ..];
-                                @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                            } else {
-                                @field(out, field_name) = true;
-                            }
-                            _ = args.orderedRemove(0);
-                        } else {
-                            const raw_value = blk: {
-                                if (has_inline_value) {
-                                    break :blk rest[eql_idx.? + 1 ..];
-                                } else {
-                                    if (args.items.len < 2) return error.MissingFlagValue;
-                                    _ = args.orderedRemove(0);
-                                    break :blk args.items[0];
-                                }
-                            };
-                            _ = args.orderedRemove(0);
-                            @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                        }
-                    }
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) return error.UnknownFlag;
+            try consume_long_flag(Cmd, args, out, allocator, &seen, &slice_lists, diag);
         } else if (std.mem.startsWith(u8, arg, "-") and arg.len > 1) {
-            const rest = arg[1..];
-            var idx: usize = 0;
-            _ = args.orderedRemove(0);
-
-            while (idx < rest.len) {
-                const ch = rest[idx];
-                var matched = false;
-
-                inline for (info.field_names, info.field_types, 0..) |field_name, field_type, field_idx| {
-                    if (comptime command.is_struct(field_type)) continue;
-                    if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
-
-                    const shortcut = comptime command.field_shortcut(Cmd, field_name);
-                    const matches_sc = shortcut != null and shortcut.?.len == 1 and shortcut.?[0] == ch;
-                    const matches_name = field_name.len == 1 and field_name[0] == ch;
-
-                    if (matches_sc or matches_name) {
-                        matched = true;
-
-                        if (comptime field_type == []const []const u8) {
-                            const raw_value = blk: {
-                                if (idx + 1 < rest.len and rest[idx + 1] == '=') {
-                                    const val = rest[idx + 2 ..];
-                                    idx = rest.len;
-                                    break :blk val;
-                                } else if (idx + 1 < rest.len) {
-                                    const val = rest[idx + 1 ..];
-                                    idx = rest.len;
-                                    break :blk val;
-                                } else {
-                                    if (args.items.len == 0) return error.MissingFlagValue;
-                                    const val = args.orderedRemove(0);
-                                    idx = rest.len;
-                                    break :blk val;
-                                }
-                            };
-                            var gop = try slice_lists.getOrPut(field_name);
-                            if (!gop.found_existing) {
-                                gop.value_ptr.* = std.ArrayList([]const u8).empty;
-                            }
-                            try gop.value_ptr.append(allocator, raw_value);
-                        } else {
-                            const mask = @as(u64, 1) << @truncate(field_idx);
-                            if ((seen_mask & mask) != 0) return error.DuplicateFlag;
-                            seen_mask |= mask;
-
-                            const is_bool = comptime field_type == bool or
-                                (@typeInfo(field_type) == .optional and
-                                 @typeInfo(field_type).optional.child == bool);
-
-                            if (is_bool) {
-                                @field(out, field_name) = true;
-                                idx += 1;
-                            } else {
-                                if (idx + 1 < rest.len and rest[idx + 1] == '=') {
-                                    const raw_value = rest[idx + 2 ..];
-                                    @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                                    idx = rest.len;
-                                } else if (idx + 1 < rest.len) {
-                                    const raw_value = rest[idx + 1 ..];
-                                    @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                                    idx = rest.len;
-                                } else {
-                                    if (args.items.len == 0) return error.MissingFlagValue;
-                                    const raw_value = args.orderedRemove(0);
-                                    @field(out, field_name) = try parse_flag_value(field_type, raw_value);
-                                    idx = rest.len;
-                                }
-                            }
-                        }
-                        break;
-                    }
-                }
-                if (!matched) return error.UnknownFlag;
-            }
+            try consume_short_flags(Cmd, args, out, allocator, &seen, &slice_lists, diag);
         } else {
             try positionals.append(allocator, args.orderedRemove(0));
         }
     }
 
-    // Set slice flags collected
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) continue;
         if (comptime command.field_kind(Cmd, name, field_type) == .flag and field_type == []const []const u8) {
@@ -333,7 +192,6 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         }
     }
 
-    // Parse positional args.
     var pos_idx: usize = 0;
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) continue;
@@ -352,26 +210,165 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
                 @field(out, name) = null;
             }
         } else {
-            if (pos_idx >= positionals.items.len) return error.MissingPositionalArg;
+            if (pos_idx >= positionals.items.len) {
+                return diag.fail(error.MissingPositionalArg, name, name, null);
+            }
             @field(out, name) = positionals.items[pos_idx];
             pos_idx += 1;
         }
     }
 
-    if (pos_idx < positionals.items.len) return error.TooManyPositionalArgs;
+    if (pos_idx < positionals.items.len) {
+        return diag.fail(error.TooManyPositionalArgs, null, null, positionals.items[pos_idx]);
+    }
+}
+
+fn consume_long_flag(
+    comptime Cmd: type,
+    args: *std.ArrayList([]const u8),
+    out: *Cmd,
+    allocator: Allocator,
+    seen: []bool,
+    slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
+    diag: DiagCtx,
+) ParseError!void {
+    const info = @typeInfo(Cmd).@"struct";
+    const arg = args.items[0];
+    const rest = arg[2..];
+    const eql_idx = std.mem.indexOf(u8, rest, "=");
+    const name = if (eql_idx) |i| rest[0..i] else rest;
+    const has_inline_value = eql_idx != null;
+
+    var matched = false;
+    inline for (info.field_names, info.field_types, 0..) |field_name, field_type, field_idx| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
+
+        if (std.mem.eql(u8, name, field_name)) {
+            matched = true;
+            if (comptime field_type == []const []const u8) {
+                const raw_value = try take_long_value(args, rest, eql_idx, diag, field_name);
+                _ = args.orderedRemove(0);
+                try append_slice_value(slice_lists, allocator, field_name, raw_value);
+            } else {
+                try mark_seen(seen, field_idx, diag, field_name);
+                if (comptime is_bool_flag(field_type)) {
+                    if (has_inline_value) {
+                        try apply_parsed_value(field_type, field_name, out, rest[eql_idx.? + 1 ..], diag);
+                    } else {
+                        @field(out, field_name) = true;
+                    }
+                    _ = args.orderedRemove(0);
+                } else {
+                    const raw_value = try take_long_value(args, rest, eql_idx, diag, field_name);
+                    _ = args.orderedRemove(0);
+                    try apply_parsed_value(field_type, field_name, out, raw_value, diag);
+                }
+            }
+            break;
+        }
+    }
+    if (!matched) return diag.fail(error.UnknownFlag, name, null, arg);
+}
+
+fn consume_short_flags(
+    comptime Cmd: type,
+    args: *std.ArrayList([]const u8),
+    out: *Cmd,
+    allocator: Allocator,
+    seen: []bool,
+    slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
+    diag: DiagCtx,
+) ParseError!void {
+    const info = @typeInfo(Cmd).@"struct";
+    const arg = args.items[0];
+    const rest = arg[1..];
+    var idx: usize = 0;
+    _ = args.orderedRemove(0);
+
+    while (idx < rest.len) {
+        const ch = rest[idx];
+        var matched = false;
+
+        inline for (info.field_names, info.field_types, 0..) |field_name, field_type, field_idx| {
+            if (comptime command.is_struct(field_type)) continue;
+            if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
+
+            const shortcut = comptime command.field_shortcut(Cmd, field_name);
+            const matches_sc = shortcut != null and shortcut.?.len == 1 and shortcut.?[0] == ch;
+            const matches_name = field_name.len == 1 and field_name[0] == ch;
+            if (matches_sc or matches_name) {
+                matched = true;
+                if (comptime field_type == []const []const u8) {
+                    const raw_value = try take_short_value(args, rest, &idx, diag, field_name);
+                    try append_slice_value(slice_lists, allocator, field_name, raw_value);
+                } else {
+                    try mark_seen(seen, field_idx, diag, field_name);
+                    if (comptime is_bool_flag(field_type)) {
+                        @field(out, field_name) = true;
+                        idx += 1;
+                    } else {
+                        const raw_value = try take_short_value(args, rest, &idx, diag, field_name);
+                        try apply_parsed_value(field_type, field_name, out, raw_value, diag);
+                    }
+                }
+                break;
+            }
+        }
+        // `rest`/`arg` borrow caller-owned argv memory for the duration of parse.
+        if (!matched) return diag.fail(error.UnknownFlag, rest[idx .. idx + 1], null, arg);
+    }
+}
+
+fn parse_parent_flags(
+    comptime Cmd: type,
+    args: *std.ArrayList([]const u8),
+    out: *Cmd,
+    allocator: Allocator,
+    seen: []bool,
+    slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
+    diag: DiagCtx,
+) ParseError!void {
+    const arg = args.items[0];
+    if (std.mem.startsWith(u8, arg, "--")) {
+        try consume_long_flag(Cmd, args, out, allocator, seen, slice_lists, diag);
+    } else if (std.mem.startsWith(u8, arg, "-") and arg.len > 1) {
+        try consume_short_flags(Cmd, args, out, allocator, seen, slice_lists, diag);
+    } else {
+        return diag.fail(error.UnknownFlag, null, null, arg);
+    }
 }
 
 pub fn parse(comptime Cmd: type, raw_args: []const []const u8, allocator: Allocator) ParseError!command.Result(Cmd) {
+    return parse_with_diag(Cmd, raw_args, allocator, null);
+}
+
+pub fn parse_with_diag(
+    comptime Cmd: type,
+    raw_args: []const []const u8,
+    allocator: Allocator,
+    diag: ?*Diagnostic,
+) ParseError!command.Result(Cmd) {
+    const ctx: DiagCtx = .{ .diag = diag };
     var args = std.ArrayList([]const u8).empty;
     defer args.deinit(allocator);
     try args.appendSlice(allocator, raw_args);
 
     const is_leaf = comptime command.Result(Cmd) == Cmd;
-
     if (!is_leaf) {
         var parent_val: Cmd = undefined;
-
         const info = @typeInfo(Cmd).@"struct";
+        const field_count = info.field_names.len;
+        var seen: [field_count]bool = @splat(false);
+        var slice_lists: std.StringHashMap(std.ArrayList([]const u8)) = .init(allocator);
+        defer {
+            var it = slice_lists.valueIterator();
+            while (it.next()) |list| {
+                list.deinit(allocator);
+            }
+            slice_lists.deinit();
+        }
+
         inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
             if (comptime !command.is_struct(field_type)) {
                 if (attrs.default_value_ptr) |ptr| {
@@ -383,7 +380,6 @@ pub fn parse(comptime Cmd: type, raw_args: []const []const u8, allocator: Alloca
 
         while (args.items.len > 0) {
             const first = args.items[0];
-
             if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
                 return error.HelpRequested;
             }
@@ -394,8 +390,8 @@ pub fn parse(comptime Cmd: type, raw_args: []const []const u8, allocator: Alloca
                     if (std.mem.eql(u8, name, first)) {
                         matched_sub = true;
                         _ = args.orderedRemove(0);
-                        @field(parent_val, name) = try parse(field_type, args.items, allocator);
-                        return command.Result(Cmd){
+                        @field(parent_val, name) = try parse_with_diag(field_type, args.items, allocator, diag);
+                        return .{
                             .active = @field(std.meta.FieldEnum(Cmd), name),
                             .value = parent_val,
                         };
@@ -404,16 +400,16 @@ pub fn parse(comptime Cmd: type, raw_args: []const []const u8, allocator: Alloca
             }
 
             if (!matched_sub and std.mem.startsWith(u8, first, "-")) {
-                try parse_one_flag(Cmd, &args, &parent_val, allocator);
+                try parse_parent_flags(Cmd, &args, &parent_val, allocator, &seen, &slice_lists, ctx);
             } else {
-                return error.UnknownCommand;
+                return ctx.fail(error.UnknownCommand, null, null, first);
             }
         }
-        return error.UnknownCommand;
+        return ctx.fail(error.UnknownCommand, null, "<command>", null);
     }
 
     var result: Cmd = undefined;
-    try parse_into(Cmd, &args, &result, allocator);
+    try parse_into(Cmd, &args, &result, allocator, ctx);
     return result;
 }
 
@@ -441,8 +437,6 @@ fn free_cmd(comptime Cmd: type, value: *const Cmd, allocator: Allocator) void {
 }
 
 fn free_parent(comptime Cmd: type, value: *const command.Result(Cmd), allocator: Allocator) void {
-    // `active` is FieldEnum(Cmd) and includes non-subcommand fields; `inline else`
-    // instantiates every tag, so guard before recursing into `free`.
     switch (value.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
@@ -481,6 +475,26 @@ test "unknown flag errors" {
     try std.testing.expectError(error.UnknownFlag, err);
 }
 
+test "parse with diagnostic fills unknown flag details" {
+    const Cmd = struct { verbose: bool = false };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{"--verboce"}, std.testing.allocator, &diag);
+    try std.testing.expectError(error.UnknownFlag, err);
+    try std.testing.expectEqual(error.UnknownFlag, diag.err);
+    try std.testing.expectEqualStrings("verboce", diag.flag.?);
+    try std.testing.expectEqualStrings("--verboce", diag.got.?);
+}
+
+test "parse with diagnostic fills invalid value details" {
+    const Cmd = struct { count: u32 = 0 };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{ "--count", "nope" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.InvalidFlagValue, err);
+    try std.testing.expectEqualStrings("count", diag.flag.?);
+    try std.testing.expectEqualStrings("integer", diag.expected.?);
+    try std.testing.expectEqualStrings("nope", diag.got.?);
+}
+
 test "parse subcommand with parent flag" {
     const RunCmd = struct {
         now: bool = false,
@@ -490,7 +504,7 @@ test "parse subcommand with parent flag" {
         verbose: bool = false,
         run: RunCmd,
     };
-    const result = try parse(Root, &.{"--verbose", "run", "--now", "deploy.sh"}, std.testing.allocator);
+    const result = try parse(Root, &.{ "--verbose", "run", "--now", "deploy.sh" }, std.testing.allocator);
     defer free(Root, &result, std.testing.allocator);
     try std.testing.expectEqual(true, result.value.verbose);
     try std.testing.expectEqualStrings("deploy.sh", result.value.run.script);
@@ -511,7 +525,7 @@ test "parse optional string flag requires kind override" {
             .name = .{ .kind = .flag },
         };
     };
-    const result = try parse(Cmd, &.{"--name", "alice"}, std.testing.allocator);
+    const result = try parse(Cmd, &.{ "--name", "alice" }, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqualStrings("alice", result.name.?);
 }
@@ -526,7 +540,7 @@ test "parse optional positional" {
 test "parse enum flag" {
     const Level = enum { debug, info, warn };
     const Cmd = struct { level: Level = .info };
-    const result = try parse(Cmd, &.{"--level", "warn"}, std.testing.allocator);
+    const result = try parse(Cmd, &.{ "--level", "warn" }, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqual(Level.warn, result.level);
 }
@@ -539,8 +553,20 @@ test "missing positional arg errors" {
 
 test "too many positional args errors" {
     const Cmd = struct { script: []const u8 };
-    const err = parse(Cmd, &.{"a", "b"}, std.testing.allocator);
+    const err = parse(Cmd, &.{ "a", "b" }, std.testing.allocator);
     try std.testing.expectError(error.TooManyPositionalArgs, err);
+}
+
+test "double dash ends flag parsing" {
+    const Cmd = struct {
+        verbose: bool = false,
+        args: []const []const u8 = &.{},
+    };
+    const result = try parse(Cmd, &.{ "--verbose", "--", "--not-a-flag" }, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqual(true, result.verbose);
+    try std.testing.expectEqual(@as(usize, 1), result.args.len);
+    try std.testing.expectEqualStrings("--not-a-flag", result.args[0]);
 }
 
 test "parse shortcut flag and combined short flags" {
@@ -574,7 +600,86 @@ test "parse duplicate flag error" {
     const Cmd = struct {
         count: u32 = 0,
     };
-    const err = parse(Cmd, &.{"--count", "1", "--count", "2"}, std.testing.allocator);
+    const err = parse(Cmd, &.{ "--count", "1", "--count", "2" }, std.testing.allocator);
+    try std.testing.expectError(error.DuplicateFlag, err);
+}
+
+test "parse many flags beyond u64 mask width" {
+    @setEvalBranchQuota(20_000);
+    const Cmd = struct {
+        f00: bool = false,
+        f01: bool = false,
+        f02: bool = false,
+        f03: bool = false,
+        f04: bool = false,
+        f05: bool = false,
+        f06: bool = false,
+        f07: bool = false,
+        f08: bool = false,
+        f09: bool = false,
+        f10: bool = false,
+        f11: bool = false,
+        f12: bool = false,
+        f13: bool = false,
+        f14: bool = false,
+        f15: bool = false,
+        f16: bool = false,
+        f17: bool = false,
+        f18: bool = false,
+        f19: bool = false,
+        f20: bool = false,
+        f21: bool = false,
+        f22: bool = false,
+        f23: bool = false,
+        f24: bool = false,
+        f25: bool = false,
+        f26: bool = false,
+        f27: bool = false,
+        f28: bool = false,
+        f29: bool = false,
+        f30: bool = false,
+        f31: bool = false,
+        f32: bool = false,
+        f33: bool = false,
+        f34: bool = false,
+        f35: bool = false,
+        f36: bool = false,
+        f37: bool = false,
+        f38: bool = false,
+        f39: bool = false,
+        f40: bool = false,
+        f41: bool = false,
+        f42: bool = false,
+        f43: bool = false,
+        f44: bool = false,
+        f45: bool = false,
+        f46: bool = false,
+        f47: bool = false,
+        f48: bool = false,
+        f49: bool = false,
+        f50: bool = false,
+        f51: bool = false,
+        f52: bool = false,
+        f53: bool = false,
+        f54: bool = false,
+        f55: bool = false,
+        f56: bool = false,
+        f57: bool = false,
+        f58: bool = false,
+        f59: bool = false,
+        f60: bool = false,
+        f61: bool = false,
+        f62: bool = false,
+        f63: bool = false,
+        f64: bool = false,
+        f65: bool = false,
+    };
+    const result = try parse(Cmd, &.{ "--f64", "--f65" }, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqual(true, result.f64);
+    try std.testing.expectEqual(true, result.f65);
+
+    const err = parse(Cmd, &.{ "--f65", "--f65" }, std.testing.allocator);
     try std.testing.expectError(error.DuplicateFlag, err);
 }
 
@@ -585,7 +690,7 @@ test "parse slice flag" {
             .include = .{ .kind = .flag },
         };
     };
-    const result = try parse(Cmd, &.{"--include", "a", "--include", "b"}, std.testing.allocator);
+    const result = try parse(Cmd, &.{ "--include", "a", "--include", "b" }, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), result.include.len);
     try std.testing.expectEqualStrings("a", result.include[0]);
@@ -597,4 +702,3 @@ test "help requested error" {
     const err = parse(Cmd, &.{"--help"}, std.testing.allocator);
     try std.testing.expectError(error.HelpRequested, err);
 }
-

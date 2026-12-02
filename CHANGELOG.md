@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-02
+
+### Added
+
+- `parse_with_diag` fills `Diagnostic` (`flag` / `expected` / `got`) on parse failures.
+- CI matrix includes `macos-latest`.
+- Tests for `--` terminator, diagnostic details, and >64 flags (duplicate detection beyond `u64` masks).
+
+### Changed
+
+- Parser shares long/short flag handling; duplicate tracking uses a per-field `seen` array (no 64-flag limit).
+
 ## [0.3.2] - 2026-12-02
 
 ### Fixed

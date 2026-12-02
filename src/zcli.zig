@@ -50,6 +50,17 @@ pub fn parse(comptime Cmd: type, args: []const []const u8, allocator: std.mem.Al
     return parser.parse(Cmd, args, allocator);
 }
 
+/// Like `parse`, but fills `diag` with flag/expected/got details on failure.
+/// `diag` pointers borrow from `args` for the lifetime of the caller's argv.
+pub fn parse_with_diag(
+    comptime Cmd: type,
+    args: []const []const u8,
+    allocator: std.mem.Allocator,
+    diag: *Diagnostic,
+) ParseError!command.Result(Cmd) {
+    return parser.parse_with_diag(Cmd, args, allocator, diag);
+}
+
 pub fn free(comptime Cmd: type, value: *const command.Result(Cmd), allocator: std.mem.Allocator) void {
     parser.free(Cmd, value, allocator);
 }

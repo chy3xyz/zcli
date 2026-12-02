@@ -61,14 +61,15 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    const parsed = zcli.parse(Root, args.items, allocator) catch |err| switch (err) {
+    var diag: zcli.Diagnostic = undefined;
+    const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |err| switch (err) {
         error.HelpRequested => {
             try zcli.print_help(stderr, Root);
             try stderr.flush();
             return;
         },
         else => {
-            try zcli.print_diagnostic(stderr, .{ .err = err });
+            try zcli.print_diagnostic(stderr, diag);
             try stderr.flush();
             std.process.exit(1);
         },
