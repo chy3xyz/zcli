@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-02
+
+### Changed
+
+- Verified compatibility with Zig **0.17.1** (bug-fix release; no API changes required).
+- Pin toolchain via repo-root `.zig-version` and `minimum_zig_version = "0.17.1"` in `build.zig.zon`.
+
+### Added
+
+- Ship `zcli-vX.Y.Z.tar.gz` as a GitHub Release asset (`git archive`) so consumers can pin a plain HTTPS URL instead of `git+https` (see [#1](https://github.com/chy3xyz/zcli/issues/1)).
+- CI + Release workflows; `scripts/package-source.sh` for local tarball builds.
+- README documents the release-asset install path and upstream Zig `HttpConnectionClosing` / proxy limitations.
+
 ## [0.3.0] - 2026-10-04
 
 ### Added

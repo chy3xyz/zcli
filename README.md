@@ -1,9 +1,9 @@
 # zcli
 
-[![Zig Version](https://img.shields.io/badge/Zig-0.17-orange.svg?logo=zig)](https://ziglang.org)
+[![Zig Version](https://img.shields.io/badge/Zig-0.17.1-orange.svg?logo=zig)](https://ziglang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE)
 
-A comptime-driven, type-safe CLI framework for Zig 0.17.
+A comptime-driven, type-safe CLI framework for Zig 0.17.1.
 
 **Why zcli?** Define commands as plain Zig structs. Fields become flags or positional arguments; nested structs become subcommands. The parser is pure and testable: it returns narrow errors (including `error.HelpRequested`) instead of calling `std.process.exit`.
 
@@ -20,10 +20,14 @@ A comptime-driven, type-safe CLI framework for Zig 0.17.
 
 ## Installation
 
+Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zig.zon`).
+
 ### 1. Fetch the package
 
+Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
+
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/archive/v0.3.0.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.1/zcli-v0.3.1.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -32,12 +36,16 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/archive/v0.3.0.tar.gz",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.1/zcli-v0.3.1.tar.gz",
             .hash = "<zig-will-fill-this>",
         },
     },
 }
 ```
+
+GitHub's auto-generated `archive/...` and `git+https` pins resolve to the same package hash when they point at the same commit, but the release asset is preferred because it is immutable and avoids the git protocol.
+
+If `zig fetch` / `zig build` fails with `unable to discover remote git server capabilities: HttpConnectionClosing`, you are likely hitting upstream Zig package-manager / proxy issues ([ziglang/zig#19878](https://github.com/ziglang/zig/issues/19878), [ziglang/zig#25996](https://github.com/ziglang/zig/issues/25996)) — switch to the release-asset URL above, or vendor the sources. HTTPS-through-HTTP-proxy TLS is still broken in Zig 0.17.1; on such networks vendoring remains the workaround.
 
 ### 2. Add the module import
 

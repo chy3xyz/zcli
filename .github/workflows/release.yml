@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read pinned Zig version
+        id: zigver
+        run: echo "version=$(cat .zig-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with:
+          version: ${{ steps.zigver.outputs.version }}
+
+      - name: Test
+        run: zig build test
+
+      - name: Package source tree
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p release
+          # Same layout as a git checkout / GitHub auto archive so the package
+          # hash matches git+https and archive/... pins (Zig hashes .paths only).
+          git archive --format=tar.gz --prefix="zcli-${version}/" \
+            -o "release/zcli-v${version}.tar.gz" "$GITHUB_REF_NAME"
+          ls -la release
+          sha256sum "release/zcli-v${version}.tar.gz" | tee release/SHA256SUMS
+
+      - name: Extract release notes from CHANGELOG
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found=1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > release/RELEASE_NOTES.md
+          if [ ! -s release/RELEASE_NOTES.md ]; then
+            printf 'zcli %s\n' "$GITHUB_REF_NAME" > release/RELEASE_NOTES.md
+          fi
+          head -40 release/RELEASE_NOTES.md
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          asset="release/zcli-v${version}.tar.gz"
+          sums="release/SHA256SUMS"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$asset" "$sums" --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "zcli $GITHUB_REF_NAME — Zig $(cat .zig-version)" \
+              --notes-file release/RELEASE_NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "zcli $GITHUB_REF_NAME — Zig $(cat .zig-version)" \
+              --notes-file release/RELEASE_NOTES.md \
+              "$asset" "$sums"
+          fi
