@@ -325,7 +325,7 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) continue;
         if (comptime command.field_kind(Cmd, name, field_type) == .flag and field_type == []const []const u8) {
-            if (slice_lists.get(name)) |list| {
+            if (slice_lists.getPtr(name)) |list| {
                 @field(out, name) = try list.toOwnedSlice(allocator);
             } else {
                 @field(out, name) = &.{};
@@ -441,11 +441,15 @@ fn free_cmd(comptime Cmd: type, value: *const Cmd, allocator: Allocator) void {
 }
 
 fn free_parent(comptime Cmd: type, value: *const command.Result(Cmd), allocator: Allocator) void {
+    // `active` is FieldEnum(Cmd) and includes non-subcommand fields; `inline else`
+    // instantiates every tag, so guard before recursing into `free`.
     switch (value.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
             const FieldType = @TypeOf(@field(value.value, field_name));
-            free(FieldType, &@field(value.value, field_name), allocator);
+            if (comptime command.is_struct(FieldType)) {
+                free(FieldType, &@field(value.value, field_name), allocator);
+            }
         },
     }
 }
@@ -454,14 +458,21 @@ test "parse bool flag" {
     const Cmd = struct { verbose: bool = false };
     const result = try parse(Cmd, &.{"--verbose"}, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
-    try std.testing.expectEqual(true, result);
+    try std.testing.expectEqual(true, result.verbose);
 }
 
 test "parse int flag" {
     const Cmd = struct { count: u32 = 0 };
     const result = try parse(Cmd, &.{"--count", "5"}, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
-    try std.testing.expectEqual(@as(u32, 5), result);
+    try std.testing.expectEqual(@as(u32, 5), result.count);
+}
+
+test "parse float flag with inline assignment" {
+    const Cmd = struct { ratio: f64 = 0 };
+    const result = try parse(Cmd, &.{"--ratio=1.5"}, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqual(@as(f64, 1.5), result.ratio);
 }
 
 test "unknown flag errors" {
@@ -493,9 +504,21 @@ test "parse positional arg" {
     try std.testing.expectEqualStrings("deploy.sh", result.script);
 }
 
-test "parse optional flag" {
-    const Cmd = struct { name: ?[]const u8 = null };
+test "parse optional string flag requires kind override" {
+    const Cmd = struct {
+        name: ?[]const u8 = null,
+        pub const zcli_options = .{
+            .name = .{ .kind = .flag },
+        };
+    };
     const result = try parse(Cmd, &.{"--name", "alice"}, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqualStrings("alice", result.name.?);
+}
+
+test "parse optional positional" {
+    const Cmd = struct { name: ?[]const u8 = null };
+    const result = try parse(Cmd, &.{"alice"}, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqualStrings("alice", result.name.?);
 }
@@ -533,6 +556,18 @@ test "parse shortcut flag and combined short flags" {
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqual(true, result.verbose);
     try std.testing.expectEqual(true, result.force);
+}
+
+test "parse short flag inline assignment" {
+    const Cmd = struct {
+        name: []const u8 = "",
+        pub const zcli_options = .{
+            .name = .{ .shortcut = "n", .kind = .flag },
+        };
+    };
+    const result = try parse(Cmd, &.{"-n=script.sh"}, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqualStrings("script.sh", result.name);
 }
 
 test "parse duplicate flag error" {

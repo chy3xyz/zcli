@@ -9,6 +9,43 @@ pub const command = @import("command.zig");
 pub const parser = @import("parser.zig");
 pub const help = @import("help.zig");
 
+test {
+    // Pull submodule tests into `zig test` / `zig build test`.
+    std.testing.refAllDecls(@This());
+    _ = @import("parser.zig");
+    _ = @import("help.zig");
+    _ = @import("command.zig");
+    _ = @import("error.zig");
+    _ = @import("style.zig");
+}
+
+test "execute dispatches subcommand handlers and ignores parent flags" {
+    const RunCmd = struct {
+        script: []const u8,
+    };
+    const Root = struct {
+        verbose: bool = false,
+        run: RunCmd,
+    };
+    const State = struct {
+        var called: bool = false;
+    };
+    State.called = false;
+
+    const parsed = try parse(Root, &.{ "--verbose", "run", "deploy.sh" }, std.testing.allocator);
+    defer free(Root, &parsed, std.testing.allocator);
+
+    try execute(Root, parsed, .{
+        .run = struct {
+            fn handle(run: RunCmd) !void {
+                try std.testing.expectEqualStrings("deploy.sh", run.script);
+                State.called = true;
+            }
+        }.handle,
+    });
+    try std.testing.expect(State.called);
+}
+
 pub fn parse(comptime Cmd: type, args: []const []const u8, allocator: std.mem.Allocator) ParseError!command.Result(Cmd) {
     return parser.parse(Cmd, args, allocator);
 }
@@ -36,12 +73,16 @@ pub fn execute(comptime Cmd: type, parsed: anytype, handlers: anytype) !void {
     if (command.Result(Cmd) == Cmd) {
         @compileError("execute() is only for parent commands with subcommands");
     }
+    // `active` is FieldEnum(Cmd) and includes flags; only dispatch struct fields.
     switch (parsed.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
-            const handler = @field(handlers, field_name);
-            const field_value = @field(parsed.value, field_name);
-            try handler(field_value);
+            const FieldType = @TypeOf(@field(parsed.value, field_name));
+            if (comptime command.is_struct(FieldType)) {
+                const handler = @field(handlers, field_name);
+                const field_value = @field(parsed.value, field_name);
+                try handler(field_value);
+            }
         },
     }
 }

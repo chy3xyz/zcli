@@ -17,6 +17,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const run = b.addRunArtifact(exe);
+    // Zig 0.17: forwards `zig build run -- …` args to the executable.
+    run.addPassthruArgs();
     const run_step = b.step("run", "Run demo");
     run_step.dependOn(&run.step);
 }

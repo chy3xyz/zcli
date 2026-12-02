@@ -1,6 +1,7 @@
 //! ANSI style constants with NO_COLOR support.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const Styles = struct {
     reset: []const u8,
@@ -13,33 +14,51 @@ pub const Styles = struct {
     cyan: []const u8,
 };
 
+const plain_styles: Styles = .{
+    .reset = "",
+    .bold = "",
+    .dim = "",
+    .red = "",
+    .green = "",
+    .yellow = "",
+    .blue = "",
+    .cyan = "",
+};
+
+const ansi_styles: Styles = .{
+    .reset = "\x1b[0m",
+    .bold = "\x1b[1m",
+    .dim = "\x1b[2m",
+    .red = "\x1b[31m",
+    .green = "\x1b[32m",
+    .yellow = "\x1b[33m",
+    .blue = "\x1b[34m",
+    .cyan = "\x1b[36m",
+};
+
+/// Returns ANSI styles, or empty strings when color is disabled.
+///
+/// Color is disabled when `NO_COLOR` is set to a non-empty value
+/// (see https://no-color.org/), or on WASI.
 pub fn detect_color() Styles {
-    const no_color = false;
-    if (no_color) {
-        return .{
-            .reset = "",
-            .bold = "",
-            .dim = "",
-            .red = "",
-            .green = "",
-            .yellow = "",
-            .blue = "",
-            .cyan = "",
-        };
-    }
-    return .{
-        .reset = "\x1b[0m",
-        .bold = "\x1b[1m",
-        .dim = "\x1b[2m",
-        .red = "\x1b[31m",
-        .green = "\x1b[32m",
-        .yellow = "\x1b[33m",
-        .blue = "\x1b[34m",
-        .cyan = "\x1b[36m",
-    };
+    if (no_color_requested()) return plain_styles;
+    return ansi_styles;
+}
+
+fn no_color_requested() bool {
+    if (builtin.os.tag == .wasi) return true;
+    if (!builtin.link_libc) return false;
+    const value = std.c.getenv("NO_COLOR") orelse return false;
+    return std.mem.len(value) > 0;
 }
 
 test "detect_color returns styles" {
     const s = detect_color();
-    _ = s;
+    if (no_color_requested()) {
+        try std.testing.expectEqualStrings("", s.reset);
+        try std.testing.expectEqualStrings("", s.bold);
+    } else {
+        try std.testing.expectEqualStrings("\x1b[0m", s.reset);
+        try std.testing.expectEqualStrings("\x1b[1m", s.bold);
+    }
 }

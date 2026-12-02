@@ -30,8 +30,20 @@ jobs:
           version: ${{ steps.zigver.outputs.version }}
 
       - name: Test
-        run: zig build test
+        run: |
+          set -euo pipefail
+          # Force a fresh run so we can assert the suite is non-empty.
+          # `zig test` prints the count; `zig build test` may hide runner stdout.
+          rm -rf .zig-cache zig-cache
+          out="$(zig test src/zcli.zig 2>&1)"
+          printf '%s\n' "$out"
+          echo "$out" | grep -E 'All [1-9][0-9]* tests passed'
+          zig build test
 
-      - name: Build demo
-        run: zig build
+      - name: Build + smoke demo
+        run: |
+          set -euo pipefail
+          zig build
+          zig build run -- --help
+          zig build run -- --verbose run -n deploy.sh
         working-directory: examples/demo

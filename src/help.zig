@@ -56,20 +56,18 @@ pub fn print_help(writer: anytype, comptime Cmd: type) !void {
 
     try writer.print("Usage: {s}", .{meta.name});
 
-    var has_flags = false;
     var has_positionals = false;
 
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) continue;
         const kind = comptime command.field_kind(Cmd, name, field_type);
-        if (kind == .flag) {
-            has_flags = true;
-        } else {
+        if (kind == .positional) {
             has_positionals = true;
         }
     }
 
-    if (has_flags or true) try writer.print(" [options]", .{});
+    // Built-in -h/--help means options are always available in the usage line.
+    try writer.print(" [options]", .{});
 
     inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
         if (comptime command.is_struct(field_type)) continue;
@@ -189,13 +187,12 @@ pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
     const meta = command.meta(Cmd);
     try writer.print("Usage: {s}", .{meta.name});
     var has_subcommands = false;
-    var has_flags = false;
-    inline for (info.field_names, info.field_types) |name, field_type| {
+    inline for (info.field_names, info.field_types) |_, field_type| {
         if (comptime command.is_struct(field_type)) has_subcommands = true;
-        if (comptime command.field_kind(Cmd, name, field_type) == .flag) has_flags = true;
     }
+    // Built-in -h/--help means options are always available.
+    try writer.print(" [options]", .{});
     if (has_subcommands) try writer.print(" <command>", .{});
-    if (has_flags) try writer.print(" [options]", .{});
     try writer.print("\n", .{});
 }
 
@@ -213,12 +210,22 @@ pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {
     }
 }
 
+fn collect_help(comptime Cmd: type) ![]u8 {
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    errdefer aw.deinit();
+    try print_help(&aw.writer, Cmd);
+    return try aw.toOwnedSlice();
+}
+
 test "print_help outputs command name" {
-    const Cmd = struct { verbose: bool = false };
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
-    try print_help(buf.writer(), Cmd);
-    try std.testing.expect(buf.items.len > 0);
+    const Cmd = struct {
+        pub const zcli_name = "demo";
+        verbose: bool = false,
+    };
+    const text = try collect_help(Cmd);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "demo") != null);
+    try std.testing.expect(text.len > 0);
 }
 
 test "print_help renders shortcut" {
@@ -228,10 +235,9 @@ test "print_help renders shortcut" {
             .verbose = .{ .shortcut = "v" },
         };
     };
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
-    try print_help(buf.writer(), Cmd);
-    try std.testing.expect(std.mem.indexOf(u8, buf.items, "-v, --verbose") != null);
+    const text = try collect_help(Cmd);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "-v, --verbose") != null);
 }
 
 test "print_help renders subcommand help and defaults" {
@@ -240,13 +246,27 @@ test "print_help renders subcommand help and defaults" {
         now: bool = true,
     };
     const RootCmd = struct {
+        pub const zcli_name = "Root";
         pub const zcli_help = "Root CLI tool";
         sub: SubCmd,
     };
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
-    try print_help(buf.writer(), RootCmd);
-    try std.testing.expect(std.mem.indexOf(u8, buf.items, "Root CLI tool") != null);
-    try std.testing.expect(std.mem.indexOf(u8, buf.items, "Perform action") != null);
+    const text = try collect_help(RootCmd);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Root CLI tool") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Perform action") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Root") != null);
+}
+
+test "print_usage includes options and command" {
+    const SubCmd = struct { now: bool = false };
+    const RootCmd = struct {
+        pub const zcli_name = "tool";
+        sub: SubCmd,
+    };
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_usage(&aw.writer, RootCmd);
+    const text = aw.writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "Usage: tool [options] <command>") != null);
 }
 

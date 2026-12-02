@@ -2,6 +2,8 @@
 .zig-out/
 zig-cache/
 zig-out/
+dist/
+codedb.snapshot
 .DS_Store
 _ref/
 docs/superpowers/

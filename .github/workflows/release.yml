@@ -27,12 +27,22 @@ jobs:
           version: ${{ steps.zigver.outputs.version }}
 
       - name: Test
-        run: zig build test
+        run: |
+          set -euo pipefail
+          rm -rf .zig-cache zig-cache
+          out="$(zig test src/zcli.zig 2>&1)"
+          printf '%s\n' "$out"
+          echo "$out" | grep -E 'All [1-9][0-9]* tests passed'
 
       - name: Package source tree
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          zon_version="$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon | head -1)"
+          if [ "$version" != "$zon_version" ]; then
+            echo "error: tag v${version} does not match build.zig.zon version ${zon_version}" >&2
+            exit 1
+          fi
           mkdir -p release
           # Same layout as a git checkout / GitHub auto archive so the package
           # hash matches git+https and archive/... pins (Zig hashes .paths only).
@@ -40,6 +50,11 @@ jobs:
             -o "release/zcli-v${version}.tar.gz" "$GITHUB_REF_NAME"
           ls -la release
           sha256sum "release/zcli-v${version}.tar.gz" | tee release/SHA256SUMS
+          # Smoke: package hash must resolve (also printed for README updates).
+          hash="$(zig fetch --debug-hash "release/zcli-v${version}.tar.gz" 2>/dev/null | tail -1)"
+          echo "package hash: ${hash}"
+          printf '%s\n' "$hash" > release/PACKAGE_HASH
+          echo "$hash" | grep -E '^zcli-'
 
       - name: Extract release notes from CHANGELOG
         run: |

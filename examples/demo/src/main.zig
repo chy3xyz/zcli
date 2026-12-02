@@ -18,10 +18,17 @@ const VersionCmd = struct {
 };
 
 const Root = struct {
+    pub const zcli_name = "demo";
     pub const zcli_help = "Your dev toolkit CLI";
+
+    verbose: bool = false,
 
     run: RunCmd,
     version: VersionCmd,
+
+    pub const zcli_options = .{
+        .verbose = .{ .help = "Enable verbose output", .shortcut = "v" },
+    };
 };
 
 fn handle_run(run: RunCmd) !void {
@@ -67,6 +74,10 @@ pub fn main(init: std.process.Init) !void {
         },
     };
     defer zcli.free(Root, &parsed, allocator);
+
+    if (parsed.value.verbose) {
+        std.debug.print("verbose: on\n", .{});
+    }
 
     try zcli.execute(Root, parsed, .{
         .run = handle_run,

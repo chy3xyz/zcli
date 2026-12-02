@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-02
+
+### Fixed
+
+- Wire submodule tests into `zig test` / CI (was reporting `All 0 tests passed` while ~20 tests never ran).
+- Correct leaf-command test assertions; `free` no longer instantiates `meta` for non-struct `FieldEnum` tags.
+- `meta()` uses `comptime var` accumulators so Zig 0.17.1 accepts command reflection.
+- Demo: add parent `--verbose` / `-v` and forward `b.args` so `zig build run -- …` works.
+- Implement `NO_COLOR` in `style.detect_color()`.
+- Help titles: strip module prefix / honor `zcli_name`; usage always documents built-in `[options]`.
+
+### Added
+
+- CI asserts a non-empty test suite and smokes the demo CLI.
+- Release workflow checks tag ↔ `build.zig.zon` version and prints the package hash.
+- Ignore `dist/` and `codedb.snapshot`.
+
 ## [0.3.1] - 2026-12-02
 
 ### Changed

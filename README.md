@@ -3,7 +3,7 @@
 [![Zig Version](https://img.shields.io/badge/Zig-0.17.1-orange.svg?logo=zig)](https://ziglang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE)
 
-A comptime-driven, type-safe CLI framework for Zig 0.17.1.
+A comptime-driven, type-safe CLI framework for Zig 0.17.1 (requires `.zig-version` / `minimum_zig_version`).
 
 **Why zcli?** Define commands as plain Zig structs. Fields become flags or positional arguments; nested structs become subcommands. The parser is pure and testable: it returns narrow errors (including `error.HelpRequested`) instead of calling `std.process.exit`.
 
@@ -27,7 +27,7 @@ Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zi
 Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
 
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.1/zcli-v0.3.1.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.2/zcli-v0.3.2.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -36,8 +36,8 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.1/zcli-v0.3.1.tar.gz",
-            .hash = "zcli-0.3.1-CR5cGZHkAABEWaPOIWgIjWP9I01RqXxhqqpabWzAaA6v",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.2/zcli-v0.3.2.tar.gz",
+            .hash = "<zig-will-fill-this>",
         },
     },
 }
@@ -97,6 +97,7 @@ const VersionCmd = struct {
 };
 
 const Root = struct {
+    pub const zcli_name = "Root";
     pub const zcli_help = "Your dev toolkit CLI";
 
     verbose: bool = false,
@@ -206,8 +207,10 @@ const RunCmd = struct {
 ```
 
 - **Command Description**: Define `pub const zcli_help = "..."` inside a command struct.
+- **Command Name**: Optional `pub const zcli_name = "myapp"` for help/usage titles (otherwise the last component of `@typeName` is used).
 - **Shortcuts**: Use `.shortcut = "n"` for `-n`.
-- **Argument Kind**: Use `.kind = .flag` or `.kind = .positional` to explicitly override argument categorization.
+- **Argument Kind**: Use `.kind = .flag` or `.kind = .positional` to override defaults (`[]const u8` / `?[]const u8` / `[]const []const u8` default to positional).
+- **Color**: Help/diagnostics honor `NO_COLOR` (non-empty disables ANSI).
 
 ---
 
@@ -219,7 +222,7 @@ const RunCmd = struct {
 | `u32`, `i64`, ... | `--count 5` or `--count=5` | Integer flag |
 | `f32`, `f64` | `--ratio 1.5` | Floating point flag |
 | `[]const u8` | `--name alice` or `<script>` | String flag or Positional Argument |
-| `?T` | `--name alice` or optional positional | Optional flag or argument |
+| `?T` | optional positional, or `--name alice` with `.kind = .flag` | Optional; `?[]const u8` defaults to positional |
 | `[]const []const u8` | `<args...>` or `--include a --include b` | Positional variadic args or Slice flags (`.kind = .flag`) |
 | `enum { ... }` | `--level warn` | Enum value matching |
 
