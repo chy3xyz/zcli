@@ -181,11 +181,7 @@ pub fn SubcommandEnum(comptime Cmd: type) type {
         @compileError("SubcommandEnum requires at least one subcommand on " ++ @typeName(Cmd));
     }
     const TagInt = std.math.IntFittingRange(0, names.len - 1);
-    comptime var values: [names.len]TagInt = undefined;
-    for (&values, 0..) |*slot, i| {
-        slot.* = @intCast(i);
-    }
-    return @Enum(TagInt, .exhaustive, names, &values);
+    return @Enum(TagInt, .exhaustive, names, &std.simd.iota(TagInt, names.len));
 }
 
 /// Result(Cmd) is Cmd for leaf commands, or a struct carrying the active

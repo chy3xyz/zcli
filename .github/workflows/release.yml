@@ -27,12 +27,12 @@ jobs:
           version: ${{ steps.zigver.outputs.version }}
 
       - name: Test
+        env:
+          NO_COLOR: "1"
         run: |
           set -euo pipefail
-          rm -rf .zig-cache zig-cache
-          out="$(zig test src/zcli.zig 2>&1)"
-          printf '%s\n' "$out"
-          echo "$out" | grep -E 'All [1-9][0-9]* tests passed'
+          zig test src/zcli.zig 2>&1 | tee test-output.txt
+          grep -E 'All [1-9][0-9]* tests passed' test-output.txt
 
       - name: Package source tree
         run: |

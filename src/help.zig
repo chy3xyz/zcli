@@ -347,9 +347,11 @@ test "print_requested_help routes nested --help to subcommand" {
         .got = "--help",
     });
     const text = aw.writer.buffered();
-    try std.testing.expect(std.mem.indexOf(u8, text, "run - Run your workflow") != null);
+    // Title may wrap the name in ANSI; match fragments that stay contiguous.
+    try std.testing.expect(std.mem.indexOf(u8, text, "Run your workflow") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "Usage: run") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "demo -") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "script") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "demo") == null);
 }
 
 test "print_diagnostic labels positionals and short flags" {

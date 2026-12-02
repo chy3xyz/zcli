@@ -39,22 +39,26 @@ jobs:
         run: zig fmt --check build.zig build.zig.zon src examples
 
       - name: Test
+        env:
+          NO_COLOR: "1"
         run: |
           set -euo pipefail
-          # Force a fresh run so we can assert the suite is non-empty.
-          # `zig test` prints the count; `zig build test` may hide runner stdout.
-          rm -rf .zig-cache zig-cache
-          out="$(zig test src/zcli.zig 2>&1)"
-          printf '%s\n' "$out"
-          echo "$out" | grep -E 'All [1-9][0-9]* tests passed'
+          # Avoid deleting the setup-zig cache dir (ZIG_*_CACHE_DIR); a fresh
+          # compile is still forced by source changes. Keep logs unbuffered.
+          zig test src/zcli.zig 2>&1 | tee test-output.txt
+          grep -E 'All [1-9][0-9]* tests passed' test-output.txt
           zig build test
 
       - name: Build + smoke demo
+        env:
+          NO_COLOR: "1"
         run: |
           set -euo pipefail
           zig build
           zig build run -- --help
           zig build run -- --verbose run -n deploy.sh
+          zig build run -- run --help | tee subhelp.txt
+          grep -q 'Usage: run' subhelp.txt
           # Error path should print diagnostic details.
           if zig build run -- --nope 2>err.txt; then
             echo "expected failure for unknown flag" >&2
