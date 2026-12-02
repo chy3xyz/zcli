@@ -37,7 +37,7 @@ This adds an entry to your `build.zig.zon`:
     .dependencies = .{
         .zcli = .{
             .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.4/zcli-v0.3.4.tar.gz",
-            .hash = "<zig-will-fill-this>",
+            .hash = "zcli-0.3.4-CR5cGe4vAQDumo800xRvpaAOhN36VzUS7h4JkWXiBLaC",
         },
     },
 }
