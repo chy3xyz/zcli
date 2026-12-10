@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Free parent/leaf owned slice flags when parse fails after flush (nested `--help`, missing positionals).
+- `print_default_val` for optional string defaults on Zig 0.17.1 (`*[]const u8` → `*const anyopaque` via `@ptrCast`; #2).
 
 ### Added
 

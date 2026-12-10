@@ -34,7 +34,10 @@ fn print_default_val(writer: anytype, comptime T: type, ptr: *const anyopaque) !
         const child = @typeInfo(T).optional.child;
         const val: *const T = @ptrCast(@alignCast(ptr));
         if (val.*) |v| {
-            try print_default_val(writer, child, &v);
+            // Zig 0.17.1 refuses implicit `*child` → `*const anyopaque` when
+            // `child` is itself a pointer (e.g. `[]const u8`). Erase explicitly.
+            const child_ptr: *const child = &v;
+            try print_default_val(writer, child, @ptrCast(child_ptr));
         } else {
             try writer.print("null", .{});
         }
@@ -303,6 +306,46 @@ test "print_help renders subcommand help and defaults" {
     try std.testing.expect(std.mem.indexOf(u8, text, "Root CLI tool") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "Perform action") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "Root") != null);
+}
+
+test "print_help renders optional string default (issue #2)" {
+    // Regression: Zig 0.17.1 rejects `*[]const u8` → `*const anyopaque` without
+    // an explicit @ptrCast when unwrapping optional string defaults.
+    const Cmd = struct {
+        pub const zcli_name = "tool";
+        name: ?[]const u8 = "hi",
+        pub const zcli_options = .{
+            .name = .{ .kind = .flag, .help = "Optional name" },
+        };
+    };
+    const text = try collect_help(Cmd);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "--name") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"hi\"") != null);
+}
+
+test "print_requested_help with optional string default (issue #2)" {
+    const RunCmd = struct {
+        pub const zcli_help = "Run it";
+        name: ?[]const u8 = "hi",
+        pub const zcli_options = .{
+            .name = .{ .kind = .flag },
+        };
+    };
+    const Root = struct {
+        pub const zcli_name = "demo";
+        run: RunCmd,
+    };
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_requested_help(&aw.writer, Root, .{
+        .err = error.HelpRequested,
+        .flag = "run",
+        .got = "--help",
+    });
+    const text = aw.writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "Usage: run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"hi\"") != null);
 }
 
 test "print_usage includes options and command" {
