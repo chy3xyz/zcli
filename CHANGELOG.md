@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-24
+
 ### Fixed
 
 - Free parent/leaf owned slice flags when parse fails after flush (nested `--help`, missing positionals).
@@ -11,12 +13,15 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Kebab-case long flag matching (`dry_run` accepts `--dry-run` and `--dry_run`).
+- `UnknownFlag` spelling suggestions (`diag.expected` filled when Levenshtein distance ≤ 2).
 - `command.subcommand_expected` / richer `UnknownCommand` `expected` (`run|version`).
-- `style.detect_color_from_environ` for `NO_COLOR` without relying on libc `getenv`.
+- `style.detect_color_from_environ` + `print_help_styled` / `print_diagnostic_styled` for `NO_COLOR` without libc.
 
 ### Changed
 
 - Ignore `examples/demo/*.txt` smoke artifacts in `.gitignore`.
+- CI: pin `macos-15` to avoid `macos-latest` runner queue cancellations.
 
 ## [0.3.4] - 2026-12-03
 

@@ -48,14 +48,18 @@ fn print_default_val(writer: anytype, comptime T: type, ptr: *const anyopaque) !
 
 pub fn print_help(writer: anytype, comptime Cmd: type) !void {
     const meta = comptime command.meta(Cmd);
-    return print_help_named(writer, Cmd, meta.name);
+    return print_help_styled(writer, Cmd, meta.name, style.detect_color());
 }
 
 /// Like `print_help`, but uses `display_name` in the title/usage line.
 /// Useful for nested subcommands whose CLI token differs from the Zig type name.
 pub fn print_help_named(writer: anytype, comptime Cmd: type, display_name: []const u8) !void {
+    return print_help_styled(writer, Cmd, display_name, style.detect_color());
+}
+
+/// Like `print_help_named`, with explicit `Styles` (e.g. from `style.detect_color_from_environ`).
+pub fn print_help_styled(writer: anytype, comptime Cmd: type, display_name: []const u8, s: style.Styles) !void {
     const info = @typeInfo(Cmd).@"struct";
-    const s = style.detect_color();
     const meta = comptime command.meta(Cmd);
 
     if (meta.help.len > 0) {
@@ -239,7 +243,11 @@ pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnosti
 }
 
 pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {
-    const s = style.detect_color();
+    return print_diagnostic_styled(writer, diag, style.detect_color());
+}
+
+/// Like `print_diagnostic`, with explicit `Styles` (e.g. from `style.detect_color_from_environ`).
+pub fn print_diagnostic_styled(writer: anytype, diag: Diagnostic, s: style.Styles) !void {
     try writer.print("{s}error{s}: {s}\n", .{ s.red, s.reset, @errorName(diag.err) });
     if (diag.flag) |name| {
         const label_is_arg = diag.err == error.MissingPositionalArg or diag.err == error.TooManyPositionalArgs;
@@ -395,6 +403,29 @@ test "print_requested_help routes nested --help to subcommand" {
     try std.testing.expect(std.mem.indexOf(u8, text, "Usage: run") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "script") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "demo") == null);
+}
+
+test "print_help_styled honors explicit plain styles" {
+    const Cmd = struct {
+        pub const zcli_name = "demo";
+        verbose: bool = false,
+    };
+    const plain: style.Styles = .{
+        .reset = "",
+        .bold = "",
+        .dim = "",
+        .red = "",
+        .green = "",
+        .yellow = "",
+        .blue = "",
+        .cyan = "",
+    };
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    try print_help_styled(&aw.writer, Cmd, "demo", plain);
+    const text = aw.writer.buffered();
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b[") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "demo") != null);
 }
 
 test "print_diagnostic labels positionals and short flags" {

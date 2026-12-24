@@ -270,6 +270,54 @@ fn free_slice_fields(comptime Cmd: type, value: *const Cmd, allocator: Allocator
     }
 }
 
+fn matches_long_name(cli_name: []const u8, field_name: []const u8) bool {
+    if (cli_name.len != field_name.len) return false;
+    for (cli_name, field_name) |a, b| {
+        if (a == b) continue;
+        if (a == '-' and b == '_') continue;
+        return false;
+    }
+    return true;
+}
+
+/// Bounded Levenshtein distance for short CLI flag names (returns > max_dist if exceeded).
+fn edit_distance(a: []const u8, b: []const u8) usize {
+    if (a.len == 0) return b.len;
+    if (b.len == 0) return a.len;
+    if (a.len > 64 or b.len > 64) return 99;
+    var prev: [65]usize = undefined;
+    var curr: [65]usize = undefined;
+    for (0..b.len + 1) |j| prev[j] = j;
+    for (a, 0..) |ca, i| {
+        curr[0] = i + 1;
+        for (b, 0..) |cb, j| {
+            const cost: usize = if (ca == cb or (ca == '-' and cb == '_')) 0 else 1;
+            const del = prev[j + 1] + 1;
+            const ins = curr[j] + 1;
+            const sub = prev[j] + cost;
+            curr[j + 1] = @min(del, @min(ins, sub));
+        }
+        prev = curr;
+    }
+    return prev[b.len];
+}
+
+fn suggest_long_flag(comptime Cmd: type, typed: []const u8) ?[]const u8 {
+    const info = @typeInfo(Cmd).@"struct";
+    var best: ?[]const u8 = null;
+    var best_dist: usize = 3; // threshold: distance <= 2
+    inline for (info.field_names, info.field_types) |field_name, field_type| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
+        const d = edit_distance(typed, field_name);
+        if (d < best_dist) {
+            best_dist = d;
+            best = "--" ++ field_name;
+        }
+    }
+    return best;
+}
+
 fn consume_long_flag(
     comptime Cmd: type,
     args: *std.ArrayList([]const u8),
@@ -291,7 +339,7 @@ fn consume_long_flag(
         if (comptime command.is_struct(field_type)) continue;
         if (comptime command.field_kind(Cmd, field_name, field_type) != .flag) continue;
 
-        if (std.mem.eql(u8, name, field_name)) {
+        if (matches_long_name(name, field_name)) {
             matched = true;
             if (comptime field_type == []const []const u8) {
                 const raw_value = try take_long_value(args, rest, eql_idx, diag, field_name);
@@ -315,7 +363,7 @@ fn consume_long_flag(
             break;
         }
     }
-    if (!matched) return diag.fail(error.UnknownFlag, name, null, arg);
+    if (!matched) return diag.fail(error.UnknownFlag, name, suggest_long_flag(Cmd, name), arg);
 }
 
 fn consume_short_flags(
@@ -854,4 +902,33 @@ test "enum expected lists tags" {
     const err = parse_with_diag(Cmd, &.{ "--level", "trace" }, std.testing.allocator, &diag);
     try std.testing.expectError(error.InvalidFlagValue, err);
     try std.testing.expectEqualStrings("debug|info|warn", diag.expected.?);
+}
+
+test "long flag accepts kebab-case for snake_case field" {
+    const Cmd = struct {
+        dry_run: bool = false,
+        max_retries: u32 = 1,
+    };
+    const result = try parse(Cmd, &.{ "--dry-run", "--max-retries", "3" }, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqual(true, result.dry_run);
+    try std.testing.expectEqual(@as(u32, 3), result.max_retries);
+}
+
+test "unknown flag suggests close match" {
+    const Cmd = struct {
+        verbose: bool = false,
+        count: u32 = 0,
+    };
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{"--verboce"}, std.testing.allocator, &diag);
+    try std.testing.expectError(error.UnknownFlag, err);
+    try std.testing.expectEqualStrings("--verbose", diag.expected.?);
+}
+
+test "negative int flag value works" {
+    const Cmd = struct { offset: i32 = 0 };
+    const result = try parse(Cmd, &.{ "--offset", "-5" }, std.testing.allocator);
+    defer free(Cmd, &result, std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, -5), result.offset);
 }

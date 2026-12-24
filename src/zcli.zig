@@ -72,6 +72,10 @@ pub fn print_help(writer: anytype, comptime Cmd: type) !void {
     return help.print_help(writer, Cmd);
 }
 
+pub fn print_help_styled(writer: anytype, comptime Cmd: type, display_name: []const u8, s: style.Styles) !void {
+    return help.print_help_styled(writer, Cmd, display_name, s);
+}
+
 /// Print help for the command that raised `error.HelpRequested`.
 /// Nested `--help`/`-h` fills `diag.flag` with the subcommand token.
 pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnostic) !void {
@@ -84,6 +88,10 @@ pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
 
 pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {
     return help.print_diagnostic(writer, diag);
+}
+
+pub fn print_diagnostic_styled(writer: anytype, diag: Diagnostic, s: style.Styles) !void {
+    return help.print_diagnostic_styled(writer, diag, s);
 }
 
 /// Dispatch a parsed parent command to handler functions.

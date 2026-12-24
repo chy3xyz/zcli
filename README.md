@@ -27,7 +27,7 @@ Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zi
 Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
 
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.4/zcli-v0.3.4.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.5/zcli-v0.3.5.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -36,8 +36,8 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.4/zcli-v0.3.4.tar.gz",
-            .hash = "zcli-0.3.4-CR5cGe4vAQDumo800xRvpaAOhN36VzUS7h4JkWXiBLaC",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.5/zcli-v0.3.5.tar.gz",
+            .hash = "<zig-will-fill-this>",
         },
     },
 }
