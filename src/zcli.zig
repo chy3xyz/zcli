@@ -8,7 +8,9 @@ pub const style = @import("style.zig");
 pub const command = @import("command.zig");
 pub const parser = @import("parser.zig");
 pub const help = @import("help.zig");
+pub const completion = @import("completion.zig");
 
+pub const Shell = completion.Shell;
 pub const detect_color = style.detect_color;
 pub const detect_color_from_environ = style.detect_color_from_environ;
 
@@ -20,6 +22,7 @@ test {
     _ = @import("command.zig");
     _ = @import("error.zig");
     _ = @import("style.zig");
+    _ = @import("completion.zig");
 }
 
 test "execute dispatches subcommand handlers and ignores parent flags" {
@@ -64,6 +67,18 @@ pub fn parse_with_diag(
     return parser.parse_with_diag(Cmd, args, allocator, diag);
 }
 
+/// Like `parse_with_diag`, also applying `.env` fallbacks from `env_map`
+/// for flags not supplied in `args`.
+pub fn parse_with_environ(
+    comptime Cmd: type,
+    args: []const []const u8,
+    allocator: std.mem.Allocator,
+    diag: ?*Diagnostic,
+    env_map: *const std.process.Environ.Map,
+) ParseError!command.Result(Cmd) {
+    return parser.parse_with_environ(Cmd, args, allocator, diag, env_map);
+}
+
 pub fn free(comptime Cmd: type, value: *const command.Result(Cmd), allocator: std.mem.Allocator) void {
     parser.free(Cmd, value, allocator);
 }
@@ -84,6 +99,14 @@ pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnosti
 
 pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
     return help.print_usage(writer, Cmd);
+}
+
+pub fn print_version(writer: anytype, comptime Cmd: type) !void {
+    return help.print_version(writer, Cmd);
+}
+
+pub fn print_completion(writer: anytype, comptime Cmd: type, shell: Shell) !void {
+    return completion.print_completion(writer, Cmd, shell);
 }
 
 pub fn print_diagnostic(writer: anytype, diag: Diagnostic) !void {

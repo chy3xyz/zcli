@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - Multi-level nested subcommands (depth > 1) via `command.ResultValue(Cmd)` and recursive `print_requested_help`.
 - Typed positional arguments (`u16`, `enum`, etc. when `.kind = .positional`), plus honoring defaults on omitted positional args.
+- Built-in `--version` / `-V` (`pub const zcli_version = "..."`, `error.VersionRequested`, `zcli.print_version`).
+- Environment variable fallback for flags (`.env = "APP_PORT"`, `zcli.parse_with_environ`, `[env: ...]` in help).
+- Shell completion script generator (`zcli.print_completion` for `.bash`, `.zsh`, `.fish`).
 
 ## [0.3.5] - 2026-12-24
 

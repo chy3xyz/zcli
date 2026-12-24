@@ -11,12 +11,14 @@ pub const FieldOptions = struct {
     help: ?[]const u8 = null,
     shortcut: ?[]const u8 = null,
     kind: ?ArgKind = null,
+    env: ?[]const u8 = null,
 };
 
 pub const ArgMeta = struct {
     name: []const u8,
     help: []const u8,
     shortcut: ?[]const u8,
+    env: ?[]const u8 = null,
     kind: ArgKind,
     field_type: type,
     default_value: ?*const anyopaque,
@@ -26,6 +28,7 @@ pub const ArgMeta = struct {
 pub const CommandMeta = struct {
     name: []const u8,
     help: []const u8,
+    version: ?[]const u8 = null,
     args: []const ArgMeta,
     subcommands: []const CommandMeta,
 };
@@ -60,7 +63,18 @@ fn field_options_value(comptime options: anytype, comptime field_name: []const u
         if (@hasField(@TypeOf(raw), "kind")) {
             result.kind = raw.kind;
         }
+        if (@hasField(@TypeOf(raw), "env")) {
+            result.env = raw.env;
+        }
         return result;
+    }
+    return null;
+}
+
+pub fn field_env(comptime Cmd: type, comptime field_name: []const u8) ?[]const u8 {
+    if (@hasDecl(Cmd, "zcli_options")) {
+        const opts = field_options_value(Cmd.zcli_options, field_name) orelse return null;
+        return opts.env;
     }
     return null;
 }
@@ -96,6 +110,12 @@ pub fn field_kind(comptime Cmd: type, comptime field_name: []const u8, comptime 
     };
     if (is_string_like) return .positional;
     return .flag;
+}
+
+pub fn cmd_version(comptime Cmd: type) ?[]const u8 {
+    if (!is_struct(Cmd)) return null;
+    if (@hasDecl(Cmd, "zcli_version")) return Cmd.zcli_version;
+    return null;
 }
 
 pub fn cmd_help(comptime Cmd: type) []const u8 {
@@ -145,10 +165,12 @@ pub fn meta(comptime Cmd: type) CommandMeta {
             const opts = comptime field_options_value(options, name);
             const help_text: []const u8 = if (opts) |o| (o.help orelse "") else "";
             const shortcut_text: ?[]const u8 = if (opts) |o| o.shortcut else null;
+            const env_text: ?[]const u8 = if (opts) |o| o.env else null;
             args = args ++ .{ArgMeta{
                 .name = name,
                 .help = help_text,
                 .shortcut = shortcut_text,
+                .env = env_text,
                 .kind = kind,
                 .field_type = field_type,
                 .default_value = attrs.default_value_ptr,
@@ -160,6 +182,7 @@ pub fn meta(comptime Cmd: type) CommandMeta {
     return .{
         .name = cmd_name(Cmd),
         .help = cmd_help(Cmd),
+        .version = cmd_version(Cmd),
         .args = args,
         .subcommands = subcommands,
     };

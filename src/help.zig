@@ -103,7 +103,7 @@ pub fn print_help_styled(writer: anytype, comptime Cmd: type, display_name: []co
     if (meta.subcommands.len > 0) try writer.print(" <command>", .{});
     try writer.print("\n", .{});
 
-    var max_width: usize = 10; // min width for "-h, --help"
+    var max_width: usize = if (meta.version != null) 13 else 10; // "-V, --version" or "-h, --help"
 
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime command.is_struct(field_type)) {
@@ -184,6 +184,9 @@ pub fn print_help_styled(writer: anytype, comptime Cmd: type, display_name: []co
                 try print_default_val(writer, field_type, ptr);
                 try writer.print("]", .{});
             }
+            if (comptime command.field_env(Cmd, name)) |env_key| {
+                try writer.print(" [env: {s}]", .{env_key});
+            }
             try writer.print("\n", .{});
         }
     }
@@ -193,6 +196,23 @@ pub fn print_help_styled(writer: anytype, comptime Cmd: type, display_name: []co
     try writer.print("   -h, --help", .{});
     try write_spaces(writer, spaces);
     try writer.print("Print help information\n", .{});
+
+    if (meta.version != null) {
+        const ver_len = 13;
+        const ver_spaces = max_width + padding - ver_len;
+        try writer.print("   -V, --version", .{});
+        try write_spaces(writer, ver_spaces);
+        try writer.print("Print version information\n", .{});
+    }
+}
+
+pub fn print_version(writer: anytype, comptime Cmd: type) !void {
+    const meta = comptime command.meta(Cmd);
+    if (meta.version) |v| {
+        try writer.print("{s} {s}\n", .{ meta.name, v });
+    } else {
+        try writer.print("{s}\n", .{meta.name});
+    }
 }
 
 pub fn print_usage(writer: anytype, comptime Cmd: type) !void {

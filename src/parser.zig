@@ -139,7 +139,38 @@ fn apply_parsed_value(
     };
 }
 
-fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, allocator: Allocator, diag: DiagCtx) ParseError!void {
+fn apply_env_fallbacks(
+    comptime Cmd: type,
+    out: anytype,
+    seen: []bool,
+    env_map: ?*const std.process.Environ.Map,
+    diag: DiagCtx,
+) ParseError!void {
+    const map = env_map orelse return;
+    const info = @typeInfo(Cmd).@"struct";
+    inline for (info.field_names, info.field_types, 0..) |name, field_type, field_idx| {
+        if (comptime command.is_struct(field_type)) continue;
+        if (comptime command.field_kind(Cmd, name, field_type) != .flag) continue;
+        if (comptime field_type == []const []const u8) continue;
+        if (comptime command.field_env(Cmd, name)) |env_key| {
+            if (!seen[field_idx]) {
+                if (map.get(env_key)) |raw_value| {
+                    try apply_parsed_value(field_type, name, out, raw_value, diag);
+                    seen[field_idx] = true;
+                }
+            }
+        }
+    }
+}
+
+fn parse_into(
+    comptime Cmd: type,
+    args: *std.ArrayList([]const u8),
+    out: *Cmd,
+    allocator: Allocator,
+    diag: DiagCtx,
+    env_map: ?*const std.process.Environ.Map,
+) ParseError!void {
     const info = @typeInfo(Cmd).@"struct";
     const field_count = info.field_names.len;
 
@@ -174,6 +205,11 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             return diag.fail(error.HelpRequested, null, null, arg);
         }
+        if (comptime command.cmd_version(Cmd) != null) {
+            if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) {
+                return diag.fail(error.VersionRequested, null, null, arg);
+            }
+        }
 
         if (std.mem.eql(u8, arg, "--")) {
             _ = args.orderedRemove(0);
@@ -195,6 +231,7 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
     try flush_slice_flags(Cmd, out, allocator, &slice_lists);
     // Owned slices now live on `out`; free them if later validation fails.
     errdefer free_slice_fields(Cmd, out, allocator);
+    try apply_env_fallbacks(Cmd, out, &seen, env_map, diag);
     try require_missing_flags(Cmd, &seen, diag);
 
     var pos_idx: usize = 0;
@@ -445,6 +482,16 @@ pub fn parse_with_diag(
     allocator: Allocator,
     diag: ?*Diagnostic,
 ) ParseError!command.Result(Cmd) {
+    return parse_with_environ(Cmd, raw_args, allocator, diag, null);
+}
+
+pub fn parse_with_environ(
+    comptime Cmd: type,
+    raw_args: []const []const u8,
+    allocator: Allocator,
+    diag: ?*Diagnostic,
+    env_map: ?*const std.process.Environ.Map,
+) ParseError!command.Result(Cmd) {
     const ctx: DiagCtx = .{ .diag = diag };
     var args = std.ArrayList([]const u8).empty;
     defer args.deinit(allocator);
@@ -484,6 +531,11 @@ pub fn parse_with_diag(
             if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
                 return ctx.fail(error.HelpRequested, null, null, first);
             }
+            if (comptime command.cmd_version(Cmd) != null) {
+                if (std.mem.eql(u8, first, "--version") or std.mem.eql(u8, first, "-V")) {
+                    return ctx.fail(error.VersionRequested, null, null, first);
+                }
+            }
             if (std.mem.eql(u8, first, "--")) {
                 return ctx.fail(error.UnknownCommand, null, expected_cmds, first);
             }
@@ -498,8 +550,9 @@ pub fn parse_with_diag(
                         // Parent owned slices must be freed if subcommand parse fails
                         // (including nested --help).
                         errdefer free_slice_fields(Cmd, &parent_val, allocator);
+                        try apply_env_fallbacks(Cmd, &parent_val, &seen, env_map, ctx);
                         try require_missing_flags(Cmd, &seen, ctx);
-                        @field(parent_val, name) = parse_with_diag(field_type, args.items, allocator, diag) catch |err| {
+                        @field(parent_val, name) = parse_with_environ(field_type, args.items, allocator, diag, env_map) catch |err| {
                             // Bubble HelpRequested with the CLI token so callers can
                             // print this subcommand's help instead of the root's.
                             if (err == error.HelpRequested) {
@@ -527,7 +580,7 @@ pub fn parse_with_diag(
     }
 
     var result: Cmd = undefined;
-    try parse_into(Cmd, &args, &result, allocator, ctx);
+    try parse_into(Cmd, &args, &result, allocator, ctx, env_map);
     return result;
 }
 
@@ -990,4 +1043,39 @@ test "multi-level nested subcommands (depth 2) parse, free, and route help" {
     const err = parse_with_diag(Root, &.{ "migrate", "up", "--help" }, std.testing.allocator, &diag);
     try std.testing.expectError(error.HelpRequested, err);
     try std.testing.expectEqualStrings("up", diag.flag.?);
+}
+
+test "version requested when zcli_version is declared" {
+    const Cmd = struct {
+        pub const zcli_name = "demo";
+        pub const zcli_version = "1.2.3";
+        verbose: bool = false,
+    };
+    try std.testing.expectError(error.VersionRequested, parse(Cmd, &.{"--version"}, std.testing.allocator));
+    try std.testing.expectError(error.VersionRequested, parse(Cmd, &.{"-V"}, std.testing.allocator));
+}
+
+test "env fallback populates missing and required flags, CLI overrides env" {
+    const Cmd = struct {
+        port: u16,
+        host: []const u8 = "127.0.0.1",
+        pub const zcli_options = .{
+            .port = .{ .env = "APP_PORT" },
+            .host = .{ .kind = .flag, .env = "APP_HOST" },
+        };
+    };
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put("APP_PORT", "8080");
+    try env_map.put("APP_HOST", "0.0.0.0");
+
+    const r1 = try parse_with_environ(Cmd, &.{}, std.testing.allocator, null, &env_map);
+    defer free(Cmd, &r1, std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 8080), r1.port);
+    try std.testing.expectEqualStrings("0.0.0.0", r1.host);
+
+    const r2 = try parse_with_environ(Cmd, &.{ "--port", "9090" }, std.testing.allocator, null, &env_map);
+    defer free(Cmd, &r2, std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 9090), r2.port);
+    try std.testing.expectEqualStrings("0.0.0.0", r2.host);
 }

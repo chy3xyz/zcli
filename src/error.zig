@@ -12,6 +12,7 @@ pub const ParseError = error{
     UnknownCommand,
     DuplicateFlag,
     HelpRequested,
+    VersionRequested,
     OutOfMemory,
 };
 
