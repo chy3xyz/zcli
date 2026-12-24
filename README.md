@@ -27,7 +27,7 @@ Requires **Zig 0.17.1** (see `.zig-version` / `minimum_zig_version` in `build.zi
 Prefer the immutable release-asset URL (plain HTTPS `GET`, no git smart-HTTP):
 
 ```sh
-zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.3.5/zcli-v0.3.5.tar.gz
+zig fetch --save=zcli https://github.com/chy3xyz/zcli/releases/download/v0.4.0/zcli-v0.4.0.tar.gz
 ```
 
 This adds an entry to your `build.zig.zon`:
@@ -36,8 +36,8 @@ This adds an entry to your `build.zig.zon`:
 .{
     .dependencies = .{
         .zcli = .{
-            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.3.5/zcli-v0.3.5.tar.gz",
-            .hash = "zcli-0.3.5-CR5cGTtZAQDo79ChsivOfCyHsyEu2XYnZygf8OqAmOff",
+            .url = "https://github.com/chy3xyz/zcli/releases/download/v0.4.0/zcli-v0.4.0.tar.gz",
+            .hash = "<zig-will-fill-this>",
         },
     },
 }
@@ -244,6 +244,7 @@ pub const ParseError = error{
     UnknownCommand,
     DuplicateFlag,
     HelpRequested,
+    VersionRequested,
     OutOfMemory,
 };
 ```
@@ -272,12 +273,15 @@ const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |e
 
 - `zcli.parse(Cmd, args, allocator)` — Parse CLI arguments into a typed struct or subcommand result.
 - `zcli.parse_with_diag(Cmd, args, allocator, &diag)` — Same as `parse`, filling `Diagnostic` on failure.
+- `zcli.parse_with_environ(Cmd, args, allocator, &diag, env_map)` — Same as `parse_with_diag`, applying `.env` fallbacks from `env_map`.
 - `zcli.free(Cmd, &result, allocator)` — Free heap-allocated slice fields.
 - `zcli.execute(Cmd, result, handlers)` — Dispatch active subcommand results to corresponding handler functions.
-- `zcli.print_help(writer, Cmd)` — Render colorized help output (title, usage, positionals, flags, defaults).
+- `zcli.print_help(writer, Cmd)` / `zcli.print_help_styled(...)` — Render colorized help output (title, usage, positionals, flags, defaults, env).
 - `zcli.print_requested_help(writer, Cmd, diag)` — Print root or nested subcommand help for `HelpRequested`.
+- `zcli.print_version(writer, Cmd)` — Render `name version` for commands declaring `zcli_version`.
+- `zcli.print_completion(writer, Cmd, shell)` — Generate `.bash`, `.zsh`, or `.fish` completion script.
 - `zcli.print_usage(writer, Cmd)` — Render standard usage line.
-- `zcli.print_diagnostic(writer, diagnostic)` — Render formatted parse error diagnostic.
+- `zcli.print_diagnostic(writer, diagnostic)` / `zcli.print_diagnostic_styled(...)` — Render formatted parse error diagnostic.
 - `zcli.detect_color` / `zcli.detect_color_from_environ` — Honor `NO_COLOR` (libc `getenv`, or pass `std.process.Environ`).
 
 On parse failure do **not** call `zcli.free` — the parser frees any temporary owned slices before returning the error.

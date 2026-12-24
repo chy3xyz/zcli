@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - Multi-level nested subcommands (depth > 1) via `command.ResultValue(Cmd)` and recursive `print_requested_help`.
