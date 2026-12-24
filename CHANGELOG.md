@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Multi-level nested subcommands (depth > 1) via `command.ResultValue(Cmd)` and recursive `print_requested_help`.
+- Typed positional arguments (`u16`, `enum`, etc. when `.kind = .positional`), plus honoring defaults on omitted positional args.
+
 ## [0.3.5] - 2026-12-24
 
 ### Fixed

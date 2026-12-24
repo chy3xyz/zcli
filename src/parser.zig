@@ -198,7 +198,7 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
     try require_missing_flags(Cmd, &seen, diag);
 
     var pos_idx: usize = 0;
-    inline for (info.field_names, info.field_types) |name, field_type| {
+    inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
         if (comptime command.is_struct(field_type)) continue;
         if (comptime command.field_kind(Cmd, name, field_type) != .positional) continue;
 
@@ -209,17 +209,18 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
             pos_idx = positionals.items.len;
         } else if (comptime @typeInfo(field_type) == .optional) {
             if (pos_idx < positionals.items.len) {
-                @field(out, name) = positionals.items[pos_idx];
+                try apply_parsed_value(field_type, name, out, positionals.items[pos_idx], diag);
                 pos_idx += 1;
             } else {
                 @field(out, name) = null;
             }
         } else {
-            if (pos_idx >= positionals.items.len) {
+            if (pos_idx < positionals.items.len) {
+                try apply_parsed_value(field_type, name, out, positionals.items[pos_idx], diag);
+                pos_idx += 1;
+            } else if (comptime attrs.default_value_ptr == null) {
                 return diag.fail(error.MissingPositionalArg, name, name, null);
             }
-            @field(out, name) = positionals.items[pos_idx];
-            pos_idx += 1;
         }
     }
 
@@ -230,7 +231,7 @@ fn parse_into(comptime Cmd: type, args: *std.ArrayList([]const u8), out: *Cmd, a
 
 fn flush_slice_flags(
     comptime Cmd: type,
-    out: *Cmd,
+    out: anytype,
     allocator: Allocator,
     slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
 ) ParseError!void {
@@ -260,7 +261,7 @@ fn require_missing_flags(comptime Cmd: type, seen: []const bool, diag: DiagCtx) 
     }
 }
 
-fn free_slice_fields(comptime Cmd: type, value: *const Cmd, allocator: Allocator) void {
+fn free_slice_fields(comptime Cmd: type, value: anytype, allocator: Allocator) void {
     const info = @typeInfo(Cmd).@"struct";
     inline for (info.field_names, info.field_types) |name, field_type| {
         if (comptime field_type == []const []const u8) {
@@ -321,7 +322,7 @@ fn suggest_long_flag(comptime Cmd: type, typed: []const u8) ?[]const u8 {
 fn consume_long_flag(
     comptime Cmd: type,
     args: *std.ArrayList([]const u8),
-    out: *Cmd,
+    out: anytype,
     allocator: Allocator,
     seen: []bool,
     slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
@@ -369,7 +370,7 @@ fn consume_long_flag(
 fn consume_short_flags(
     comptime Cmd: type,
     args: *std.ArrayList([]const u8),
-    out: *Cmd,
+    out: anytype,
     allocator: Allocator,
     seen: []bool,
     slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
@@ -418,7 +419,7 @@ fn consume_short_flags(
 fn parse_parent_flags(
     comptime Cmd: type,
     args: *std.ArrayList([]const u8),
-    out: *Cmd,
+    out: anytype,
     allocator: Allocator,
     seen: []bool,
     slice_lists: *std.StringHashMap(std.ArrayList([]const u8)),
@@ -451,7 +452,7 @@ pub fn parse_with_diag(
 
     const is_leaf = comptime command.Result(Cmd) == Cmd;
     if (!is_leaf) {
-        var parent_val: Cmd = undefined;
+        var parent_val: command.ResultValue(Cmd) = undefined;
         const info = @typeInfo(Cmd).@"struct";
         const field_count = info.field_names.len;
         var seen: [field_count]bool = @splat(false);
@@ -554,8 +555,8 @@ fn free_parent(comptime Cmd: type, value: *const command.Result(Cmd), allocator:
     switch (value.active) {
         inline else => |tag| {
             const field_name = @tagName(tag);
-            const FieldType = @TypeOf(@field(value.value, field_name));
-            free(FieldType, &@field(value.value, field_name), allocator);
+            const SubCmd = @FieldType(Cmd, field_name);
+            free(SubCmd, &@field(value.value, field_name), allocator);
         },
     }
 }
@@ -931,4 +932,62 @@ test "negative int flag value works" {
     const result = try parse(Cmd, &.{ "--offset", "-5" }, std.testing.allocator);
     defer free(Cmd, &result, std.testing.allocator);
     try std.testing.expectEqual(@as(i32, -5), result.offset);
+}
+
+test "typed positional arguments parse int and enum and respect defaults" {
+    const Mode = enum { fast, safe };
+    const Cmd = struct {
+        port: u16,
+        mode: Mode = .safe,
+        pub const zcli_options = .{
+            .port = .{ .kind = .positional },
+            .mode = .{ .kind = .positional },
+        };
+    };
+    const r1 = try parse(Cmd, &.{ "8080", "fast" }, std.testing.allocator);
+    defer free(Cmd, &r1, std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 8080), r1.port);
+    try std.testing.expectEqual(Mode.fast, r1.mode);
+
+    const r2 = try parse(Cmd, &.{"9000"}, std.testing.allocator);
+    defer free(Cmd, &r2, std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 9000), r2.port);
+    try std.testing.expectEqual(Mode.safe, r2.mode);
+
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Cmd, &.{"not-a-port"}, std.testing.allocator, &diag);
+    try std.testing.expectError(error.InvalidFlagValue, err);
+    try std.testing.expectEqualStrings("port", diag.flag.?);
+}
+
+test "multi-level nested subcommands (depth 2) parse, free, and route help" {
+    const UpCmd = struct {
+        steps: u32 = 1,
+        tags: []const []const u8 = &.{},
+        pub const zcli_options = .{
+            .tags = .{ .kind = .flag },
+        };
+    };
+    const MigrateCmd = struct {
+        dry_run: bool = false,
+        up: UpCmd,
+    };
+    const Root = struct {
+        verbose: bool = false,
+        migrate: MigrateCmd,
+    };
+
+    const res = try parse(Root, &.{ "--verbose", "migrate", "--dry-run", "up", "--steps", "3", "--tags", "a" }, std.testing.allocator);
+    defer free(Root, &res, std.testing.allocator);
+    try std.testing.expectEqual(true, res.value.verbose);
+    try std.testing.expect(res.active == .migrate);
+    try std.testing.expectEqual(true, res.value.migrate.value.dry_run);
+    try std.testing.expect(res.value.migrate.active == .up);
+    try std.testing.expectEqual(@as(u32, 3), res.value.migrate.value.up.steps);
+    try std.testing.expectEqual(@as(usize, 1), res.value.migrate.value.up.tags.len);
+
+    var diag: Diagnostic = undefined;
+    const err = parse_with_diag(Root, &.{ "migrate", "up", "--help" }, std.testing.allocator, &diag);
+    try std.testing.expectError(error.HelpRequested, err);
+    try std.testing.expectEqualStrings("up", diag.flag.?);
 }

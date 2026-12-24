@@ -223,20 +223,27 @@ pub fn print_usage(writer: anytype, comptime Cmd: type) !void {
     try writer.print("\n", .{});
 }
 
+fn print_subcommand_help(writer: anytype, comptime Cmd: type, sub_name: []const u8) !bool {
+    const info = @typeInfo(Cmd).@"struct";
+    inline for (info.field_names, info.field_types) |name, field_type| {
+        if (comptime command.is_struct(field_type)) {
+            if (std.mem.eql(u8, name, sub_name)) {
+                try print_help_named(writer, field_type, name);
+                return true;
+            }
+            if (try print_subcommand_help(writer, field_type, sub_name)) return true;
+        }
+    }
+    return false;
+}
+
 /// Print help for the command that requested it.
 /// When `diag.flag` holds a subcommand token (set by the parser on nested
 /// `--help`/`-h`), prints that subcommand's help using the CLI field name.
 pub fn print_requested_help(writer: anytype, comptime Cmd: type, diag: Diagnostic) !void {
     if (diag.err == error.HelpRequested) {
         if (diag.flag) |sub_name| {
-            const info = @typeInfo(Cmd).@"struct";
-            inline for (info.field_names, info.field_types) |name, field_type| {
-                if (comptime command.is_struct(field_type)) {
-                    if (std.mem.eql(u8, name, sub_name)) {
-                        return print_help_named(writer, field_type, name);
-                    }
-                }
-            }
+            if (try print_subcommand_help(writer, Cmd, sub_name)) return;
         }
     }
     try print_help(writer, Cmd);

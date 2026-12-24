@@ -248,7 +248,7 @@ pub const ParseError = error{
 };
 ```
 
-Non-optional flags without defaults are required (`error.MissingFlag`). Nested subcommands are limited to depth 1 for now. Parent `Result.active` is a `SubcommandEnum` (flags are not tags). Use `print_requested_help` on `error.HelpRequested` so `run --help` prints the subcommand help.
+Non-optional flags without defaults are required (`error.MissingFlag`). Multi-level nested subcommands are supported (`Result(Cmd)` nests `Result(Sub)`). Parent `Result.active` is a `SubcommandEnum` (flags are not tags). Use `print_requested_help` on `error.HelpRequested` so `run --help` prints the subcommand help.
 
 The parser never calls `std.process.exit`. Prefer `parse_with_diag` so failures include flag/expected/got details:
 
@@ -280,7 +280,7 @@ const parsed = zcli.parse_with_diag(Root, args.items, allocator, &diag) catch |e
 - `zcli.print_diagnostic(writer, diagnostic)` — Render formatted parse error diagnostic.
 - `zcli.detect_color` / `zcli.detect_color_from_environ` — Honor `NO_COLOR` (libc `getenv`, or pass `std.process.Environ`).
 
-On parse failure do **not** call `zcli.free` — the parser frees any temporary owned slices before returning the error. Nested subcommands are depth-1 only (`compileError` otherwise).
+On parse failure do **not** call `zcli.free` — the parser frees any temporary owned slices before returning the error.
 
 ---
 

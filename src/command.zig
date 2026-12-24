@@ -127,9 +127,6 @@ pub fn meta(comptime Cmd: type) CommandMeta {
 
     inline for (info.field_names, info.field_types, info.field_attrs) |name, field_type, attrs| {
         if (comptime is_struct(field_type)) {
-            if (comptime meta(field_type).subcommands.len > 0) {
-                @compileError("nested subcommands are not supported yet (max depth 1): field '" ++ name ++ "'");
-            }
             comptime var sub = meta(field_type);
             // Help lists the CLI token (field name), not the Zig type name.
             sub.name = name;
@@ -199,8 +196,28 @@ pub fn SubcommandEnum(comptime Cmd: type) type {
     return @Enum(TagInt, .exhaustive, names, &std.simd.iota(TagInt, names.len));
 }
 
+/// Struct mirroring `Cmd` where nested subcommand fields have type `Result(Sub)`.
+/// For depth-1 commands this is field-for-field identical to `Cmd`.
+pub fn ResultValue(comptime Cmd: type) type {
+    const info = @typeInfo(Cmd).@"struct";
+    const n = info.field_names.len;
+    const Attr = @TypeOf(info.field_attrs[0]);
+    comptime var field_types: [n]type = undefined;
+    comptime var field_attrs: [n]Attr = undefined;
+    inline for (info.field_types, info.field_attrs, 0..) |field_type, attrs, i| {
+        if (comptime is_struct(field_type)) {
+            field_types[i] = Result(field_type);
+            field_attrs[i] = .{};
+        } else {
+            field_types[i] = field_type;
+            field_attrs[i] = attrs;
+        }
+    }
+    return @Struct(.auto, null, info.field_names, &field_types, &field_attrs);
+}
+
 /// Result(Cmd) is Cmd for leaf commands, or a struct carrying the active
-/// subcommand tag plus the full command value for parent commands.
+/// subcommand tag plus the parsed command value for parent commands.
 pub fn Result(comptime Cmd: type) type {
     const m = meta(Cmd);
     if (m.subcommands.len == 0) return Cmd;
@@ -208,7 +225,7 @@ pub fn Result(comptime Cmd: type) type {
     const Active = SubcommandEnum(Cmd);
     return struct {
         active: Active,
-        value: Cmd,
+        value: ResultValue(Cmd),
     };
 }
 
